@@ -1,5 +1,5 @@
 import Foundation
-import FuzzyFinderCore
+@testable import FuzzyFinderCore
 import Testing
 
 @Suite("Finder FileOperations & Metadata Tests")
@@ -148,5 +148,36 @@ struct FileOperationsTests {
 
         let calcHits = await catalog.search(query: "calc")
         #expect(calcHits.contains(where: { $0.name == "Calculator" }))
+    }
+
+    @Test("NSFileViewerManager reads, writes, and clears global CFPreferences without touching NSFileViewer")
+    func nsFileViewerCFPreferencesRoundTrip() throws {
+        let probeKey = "FuzzyFinderTestProbe_\(UUID().uuidString)"
+        defer {
+            _ = NSFileViewerManager.setAsDefaultFileViewer(false, preferenceKey: probeKey)
+        }
+
+        #expect(NSFileViewerManager.currentFileViewer(preferenceKey: probeKey) == nil)
+        #expect(NSFileViewerManager.setAsDefaultFileViewer(true, preferenceKey: probeKey))
+        #expect(NSFileViewerManager.currentFileViewer(preferenceKey: probeKey) == NSFileViewerManager.fuzzyFinderBundleID)
+
+        // Verify interoperability with macOS global defaults domain (`defaults read -g`)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        proc.arguments = ["read", "-g", probeKey]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        try proc.run()
+        proc.waitUntilExit()
+        let defaultsOutput = String(
+            data: pipe.fileHandleForReading.readDataToEndOfFile(),
+            encoding: .utf8
+        )?.trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(proc.terminationStatus == 0)
+        #expect(defaultsOutput == NSFileViewerManager.fuzzyFinderBundleID)
+
+        #expect(NSFileViewerManager.setAsDefaultFileViewer(false, preferenceKey: probeKey))
+        #expect(NSFileViewerManager.currentFileViewer(preferenceKey: probeKey) == nil)
     }
 }

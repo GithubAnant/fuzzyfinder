@@ -116,7 +116,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 self?.onOpenInBrowser(path)
             }
         )
-        newPanel.contentView = NSHostingView(rootView: contentView)
+        let hostingView = NSHostingView(rootView: contentView)
+        hostingView.layoutSubtreeIfNeeded()
+        newPanel.contentView = hostingView
+        let fitted = hostingView.fittingSize
+        if fitted.width > 0 && fitted.height > 0 {
+            newPanel.setContentSize(fitted)
+        }
         self.panel = newPanel
         return newPanel
     }

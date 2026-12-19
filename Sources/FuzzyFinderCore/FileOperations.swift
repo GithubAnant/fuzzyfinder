@@ -157,15 +157,7 @@ public enum NSFileViewerManager {
     private static let preferenceKey = "NSFileViewer"
 
     public static func currentFileViewer() -> String? {
-        // Waiting for a subprocess here can reenter layout during SwiftUI state initialization.
-        let value = CFPreferencesCopyValue(
-            preferenceKey as CFString,
-            kCFPreferencesAnyApplication,
-            kCFPreferencesCurrentUser,
-            kCFPreferencesAnyHost
-        ) as? String
-        let trimmedValue = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedValue?.isEmpty == true ? nil : trimmedValue
+        currentFileViewer(preferenceKey: preferenceKey)
     }
 
     public static func isFuzzyFinderDefault() -> Bool {
@@ -174,8 +166,25 @@ public enum NSFileViewerManager {
 
     @discardableResult
     public static func setAsDefaultFileViewer(_ enabled: Bool) -> Bool {
+        setAsDefaultFileViewer(enabled, preferenceKey: preferenceKey)
+    }
+
+    static func currentFileViewer(preferenceKey key: String) -> String? {
+        // Waiting for a subprocess here can reenter layout during SwiftUI state initialization.
+        let value = CFPreferencesCopyValue(
+            key as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? String
+        let trimmedValue = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedValue?.isEmpty == true ? nil : trimmedValue
+    }
+
+    @discardableResult
+    static func setAsDefaultFileViewer(_ enabled: Bool, preferenceKey key: String) -> Bool {
         CFPreferencesSetValue(
-            preferenceKey as CFString,
+            key as CFString,
             enabled ? fuzzyFinderBundleID as CFString : nil,
             kCFPreferencesAnyApplication,
             kCFPreferencesCurrentUser,
