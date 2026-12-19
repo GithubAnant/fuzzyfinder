@@ -127,4 +127,14 @@ struct FileOperationsTests {
         #expect(!withHidden.contains(where: { $0.name == "deep_hidden.txt" }))
         #expect(DirectoryListing.availableDiskSpaceText(for: root.path) != nil)
     }
+
+    @Test("LoginItemManager generates a valid RunAtLoad LaunchAgent plist")
+    func loginItemLaunchAgentPlist() {
+        let execPath = "/Applications/FuzzyFinder.app/Contents/MacOS/FuzzyFinder"
+        let plist = LoginItemManager.buildLaunchAgentPlist(executablePath: execPath)
+
+        #expect(plist["Label"] as? String == LoginItemManager.agentLabel)
+        #expect(plist["RunAtLoad"] as? Bool == true)
+        #expect(plist["ProgramArguments"] as? [String] == [execPath, "--login-launch"])
+    }
 }
