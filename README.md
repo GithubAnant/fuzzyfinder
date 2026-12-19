@@ -1,24 +1,44 @@
-# FuzzyFinder
+<p align="center">
+  <img src="docs/screenshots/app-icon.png" width="118" alt="FuzzyFinder App Icon" />
+</p>
 
-A native macOS `.dmg` Finder substitute powered by [`sharkdp/fd`](https://github.com/sharkdp/fd) and an `FSEvents`-backed sub-2ms in-memory fuzzy search engine.
+<h1 align="center">FuzzyFinder</h1>
 
-FuzzyFinder gives you **both** a persistent 3-pane Finder-style browser window and a system-wide floating Quick Search panel (`⌥ Space`) with full macOS Finder actions (Quick Look, drag-and-drop, Move to Trash, Open With, Rename, Duplicate, Share Sheet, and optional `NSFileViewer` default-Finder registration).
+<p align="center">
+  A native macOS <code>.dmg</code> Finder substitute powered by <a href="https://github.com/sharkdp/fd"><code>sharkdp/fd</code></a> and an <code>FSEvents</code>-backed sub-2ms fuzzy search engine.
+</p>
+
+---
+
+## Screenshots
+
+### Finder Icon View (Native macOS Folders, Sidebar, Path Bar & Status Bar)
+![FuzzyFinder Icon View](docs/screenshots/finder-icons.png)
+
+### Live `fd` + Fuzzy Search in List View with Preview Inspector
+![FuzzyFinder List View & Fuzzy Search](docs/screenshots/finder-list-search.png)
+
+### Miller Column View
+![FuzzyFinder Column View](docs/screenshots/finder-columns.png)
+
+### System-Wide Floating Quick Search Panel (`⌥ Space`)
+![FuzzyFinder Quick Search Panel](docs/screenshots/quick-panel.png)
 
 ---
 
 ## Key Features
 
-- **100% `sharkdp/fd` parity:** Bundles `fd` inside `FuzzyFinder.app/Contents/Helpers/fd` (zero Homebrew or external runtime dependencies) with full support for:
-  - Search modes: **Fuzzy** (default), **Regex** (`fd` default), **Glob** (`--glob`), **Fixed Strings** (`--fixed-strings`), and **Exact** (`--exact`)
-  - Flags: Hidden (`-H`), No-Ignore (`-I`), Follow Links (`-L`), Full Path (`-p`), Case (`Smart` / `-s` / `-i`), File Types (`-t f/d/l/x/e`), Extensions (`-e`), Max Depth (`-d`), Size (`-S`), Modified (`--changed-within`), and Exclude (`-E`)
-  - Respects `.gitignore`, `.fdignore`, `.ignore`, and global ignore rules identically to `fd`
-  - Live equivalent `fd` CLI command bar with one-click copy
-- **Sub-2ms interactive fuzzy search:** Seeds a per-root in-memory index using bundled `fd` (~90 ms for 100k files) and keeps it fresh via macOS `FSEvents` (`FSEventStreamCreate`). Handles macOS NFD/NFC Unicode filenames (e.g., `café` matches both `café` and `cafe`), CamelCase/word boundaries, and multi-token space-separated queries.
-- **Native macOS Finder substitute:**
-  - **Persistent 3-pane browser window:** Sidebar (Favorites, Volumes, Pinned Folders), clickable breadcrumb bar, collapsible `fd` filter strip, virtualized results list, and live Inspector & Preview pane (text snippets, Quick Look thumbnails, metadata, iCloud placeholder safety without triggering downloads).
-  - **Global-hotkey Quick Search panel (`⌥ Space`):** Floating Spotlight-style `NSPanel` registered via Carbon HIToolbox (requires no Accessibility permission).
-  - **Full Finder actions:** `Space` Quick Look (`QLPreviewPanel`), drag-and-drop (`public.file-url`) into any app, Open, Open With, Reveal in Finder, Open in Terminal, Copy Path, Copy File, Share Sheet (AirDrop/Mail/Messages), Rename, Duplicate, New Folder, and safe Move to Trash (`FileManager.trashItem`).
-  - **Optional `NSFileViewer` integration:** Toggle in **Settings → Finder Substitute** to handle "Reveal in Finder" requests from other apps and revert back to Finder anytime.
+- **Authentic macOS Finder Experience:**
+  - **Three Finder Views:** **Icons** (`⌘1`), **List** (`⌘2`, sortable `Name` / `Date Modified` / `Size` / `Kind`), and **Columns** (`⌘3`, Miller columns with live preview).
+  - **Direct Folder Browsing + Instant Recursive Search:** Browses exact direct folder contents with real macOS folder/file icons, bottom Path Bar, and live disk free space (`"11 items, 237.89 GB available"`). Typing in the toolbar search box switches seamlessly into sub-2ms recursive fuzzy/`fd` search across the entire subtree.
+  - **Butter-Smooth Window Resizing:** Uses an O(1) `NSCache`-backed `IconCache`, pre-formatted batch-prefetched metadata, plain-text fast paths, and native macOS `.inspector` / `NavigationSplitView` — eliminating synchronous `NSWorkspace` IPC during live drag resizing.
+  - **Real Finder Sidebar & Actions:** Favorites (`Applications`, `Desktop`, `Documents`, `Downloads`, Home, `Pictures`, `Music`, `Movies`, `Trash`), `iCloud Drive`, Pinned Folders, `Macintosh HD` & mounted Volumes; plus `Space` Quick Look (`QLPreviewPanel`), drag-and-drop (`public.file-url`), Open / Open With, Reveal in Finder, Open in Terminal, Copy Path / Copy File, Share Sheet (AirDrop/Mail/Messages), Rename, Duplicate, New Folder, safe Move to Trash (`FileManager.trashItem`), and optional `NSFileViewer` registration.
+- **100% `sharkdp/fd` Parity:**
+  - Bundles `fd` (`v10.5.2`) inside `FuzzyFinder.app/Contents/Helpers/fd` with zero Homebrew or external runtime dependencies.
+  - Supports **Fuzzy** (default), **Regex**, **Glob** (`--glob`), **Fixed Strings** (`--fixed-strings`), and **Exact** (`--exact`) modes; smart-case / `-s` / `-i`; `-H` hidden; `-I` no-ignore; `-L` follow links; `-p` full path; `-t` (`f`/`d`/`l`/`x`/`e`); `-e` extensions; `-d` max depth; `-S` size; `--changed-within`; `-E` excludes; and a live equivalent `fd` CLI command bar with one-click copy.
+  - Respects `.gitignore`, `.fdignore`, `.ignore`, and global ignore rules identically to `fd`, and keeps the in-memory index fresh via macOS `FSEvents`.
+- **Global Quick Search Panel (`⌥ Space`):**
+  - Floating Spotlight-style `NSPanel` registered via Carbon `RegisterEventHotKey` (requires no Accessibility permission) sharing the warmed `fd` index.
 
 ---
 
@@ -53,6 +73,9 @@ FuzzyFinder gives you **both** a persistent 3-pane Finder-style browser window a
 | Shortcut | Action |
 |---|---|
 | `⌥ Space` | Toggle global Quick Search panel (customizable in Settings) |
+| `⌘ 1` / `⌘ 2` / `⌘ 3` | Switch view: Icons / List / Columns |
+| `⇧ ⌘ .` | Show / hide hidden files (`--hidden`) |
+| `⌥ ⌘ P` | Show / hide Preview Inspector |
 | `⌘ F` | Focus search bar |
 | `↑` / `↓` | Move selection |
 | `↩` | Open file or browse into folder |
@@ -61,7 +84,7 @@ FuzzyFinder gives you **both** a persistent 3-pane Finder-style browser window a
 | `⇧ ↩` | Rename selected item |
 | `⌘ D` | Duplicate selected item |
 | `⇧ ⌘ N` | New folder |
-| `⌥ ⌘ C` | Copy full path |
+| `⌥ ⌘ C` | Copy pathname |
 | `⌘ ⌫` | Move to Trash |
 | `⌘ R` | Refresh `fd` index |
 
