@@ -145,7 +145,7 @@ Thanks to everyone who has helped build and polish FuzzyFinder:
         <img src="https://avatars.githubusercontent.com/u/89266869?v=4&s=96" width="64" height="64" alt="Anant Singhal" /><br />
         <sub><b>Anant Singhal</b></sub>
       </a><br />
-      <sub><a href="https://fuzzyfinder.vercel.app">Website</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/1">#1</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/3">#3</a></sub>
+      <sub><a href="https://fuzzyfinder.vercel.app">Website</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/1">#1</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/3">#3</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/4">#4</a></sub>
     </td>
   </tr>
 </table>

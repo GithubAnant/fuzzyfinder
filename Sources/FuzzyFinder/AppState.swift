@@ -679,30 +679,13 @@ public final class SearchViewModel {
         switch result {
         case .success(let listed):
             let key = BrowseKey(path: rootPath, includeHidden: includeHidden, sort: sortBy, ascending: ascending)
-            if listed.count <= 2_000 {
-                if browseCache.count >= 8, browseCache[key] == nil,
-                   let oldest = browseCache.min(by: { $0.value.loadedAt < $1.value.loadedAt })?.key {
-                    browseCache.removeValue(forKey: oldest)
-                }
-                browseCache[key] = BrowseSnapshot(rows: listed, loadedAt: .now)
-            } else {
-                browseCache.removeValue(forKey: key)
-            }
-            let displayed = sortBy == sortField && ascending == sortAscending
-                ? listed
-                : DirectoryListing.sort(listed, by: sortField, ascending: sortAscending)
-            if rows != displayed {
-                rows = displayed
-                reloadColumnPanes()
-            }
-            totalMatchCount = listed.count
-            lastElapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
-            usedInMemoryIndex = false
-            if let selectedID, rows.contains(where: { $0.id == selectedID }) {
-                loadSelectionDetails()
-            } else {
-                select(id: nil)
-            }
+            storeBrowseSnapshot(listed, for: key)
+            applyDirectBrowseRows(
+                listed,
+                sortBy: sortBy,
+                ascending: ascending,
+                elapsedMs: (CFAbsoluteTimeGetCurrent() - started) * 1000.0
+            )
             prewarmIndexInBackground(for: targetQuery.indexKey)
 
             let space = await Task.detached(priority: .utility) {
@@ -713,6 +696,41 @@ public final class SearchViewModel {
         case .failure(let error):
             discardBrowseSnapshots(for: rootPath)
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func storeBrowseSnapshot(_ listed: [FinderRowItem], for key: BrowseKey) {
+        guard listed.count <= 2_000 else {
+            browseCache.removeValue(forKey: key)
+            return
+        }
+        if browseCache.count >= 8, browseCache[key] == nil,
+           let oldest = browseCache.min(by: { $0.value.loadedAt < $1.value.loadedAt })?.key {
+            browseCache.removeValue(forKey: oldest)
+        }
+        browseCache[key] = BrowseSnapshot(rows: listed, loadedAt: .now)
+    }
+
+    private func applyDirectBrowseRows(
+        _ listed: [FinderRowItem],
+        sortBy: FinderSortField,
+        ascending: Bool,
+        elapsedMs: Double
+    ) {
+        let displayed = (sortBy == sortField && ascending == sortAscending)
+            ? listed
+            : DirectoryListing.sort(listed, by: sortField, ascending: sortAscending)
+        if rows != displayed {
+            rows = displayed
+            reloadColumnPanes()
+        }
+        totalMatchCount = listed.count
+        lastElapsedMs = elapsedMs
+        usedInMemoryIndex = false
+        if let selectedID, rows.contains(where: { $0.id == selectedID }) {
+            loadSelectionDetails()
+        } else {
+            select(id: nil)
         }
     }
 
