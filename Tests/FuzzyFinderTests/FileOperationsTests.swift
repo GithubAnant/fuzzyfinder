@@ -85,11 +85,8 @@ struct FileOperationsTests {
         #expect(linkMeta.symlinkDestination == target.path)
     }
 
-    @Test("NSFileViewer defaults arguments and FDQuery shell preview format cleanly")
-    func defaultsAndQueryFormatting() {
-        #expect(NSFileViewerManager.setArguments() == ["write", "-g", "NSFileViewer", "-string", "com.akshat2474.FuzzyFinder"])
-        #expect(NSFileViewerManager.resetArguments() == ["delete", "-g", "NSFileViewer"])
-
+    @Test("FDQuery shell preview formats cleanly")
+    func queryFormatting() {
         let query = FDQuery(
             pattern: "my file",
             rootPath: "/tmp",

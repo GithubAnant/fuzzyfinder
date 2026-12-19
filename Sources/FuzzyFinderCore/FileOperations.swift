@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import Foundation
 
 public enum FileOperationError: Error, LocalizedError, Sendable {
@@ -153,31 +154,18 @@ public enum FileOperations {
 public enum NSFileViewerManager {
     public static let fuzzyFinderBundleID = "com.akshat2474.FuzzyFinder"
 
-    public static func setArguments(bundleID: String = fuzzyFinderBundleID) -> [String] {
-        ["write", "-g", "NSFileViewer", "-string", bundleID]
-    }
-
-    public static func resetArguments() -> [String] {
-        ["delete", "-g", "NSFileViewer"]
-    }
+    private static let preferenceKey = "NSFileViewer"
 
     public static func currentFileViewer() -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        process.arguments = ["read", "-g", "NSFileViewer"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let value = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return value?.isEmpty == true ? nil : value
-        } catch {
-            return nil
-        }
+        // Waiting for a subprocess here can reenter layout during SwiftUI state initialization.
+        let value = CFPreferencesCopyValue(
+            preferenceKey as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? String
+        let trimmedValue = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedValue?.isEmpty == true ? nil : trimmedValue
     }
 
     public static func isFuzzyFinderDefault() -> Bool {
@@ -186,17 +174,17 @@ public enum NSFileViewerManager {
 
     @discardableResult
     public static func setAsDefaultFileViewer(_ enabled: Bool) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        process.arguments = enabled ? setArguments() : resetArguments()
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
-        }
+        CFPreferencesSetValue(
+            preferenceKey as CFString,
+            enabled ? fuzzyFinderBundleID as CFString : nil,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        return CFPreferencesSynchronize(
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
     }
 }
