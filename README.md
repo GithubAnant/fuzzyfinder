@@ -47,7 +47,7 @@
   - **Three Finder Views:** **Icons** (`⌘1`), **List** (`⌘2`, sortable `Name` / `Date Modified` / `Size` / `Kind`), and **Columns** (`⌘3`, Miller columns with live preview).
   - **Direct Folder Browsing + Instant Recursive Search:** Browses exact direct folder contents with real macOS folder/file icons, bottom Path Bar, and live disk free space (`"11 items, 237.89 GB available"`). Typing in the toolbar search box switches seamlessly into sub-2ms recursive fuzzy/`fd` search across the entire subtree.
   - **Butter-Smooth Window Resizing:** Uses an O(1) `NSCache`-backed `IconCache`, pre-formatted batch-prefetched metadata, plain-text fast paths, and native macOS `.inspector` / `NavigationSplitView` — eliminating synchronous `NSWorkspace` IPC during live drag resizing.
-  - **Real Finder Sidebar & Actions:** Favorites (`Applications`, `Desktop`, `Documents`, `Downloads`, Home, `Pictures`, `Music`, `Movies`, `Trash`), `iCloud Drive`, Pinned Folders, `Macintosh HD` & mounted Volumes; plus `Space` Quick Look (`QLPreviewPanel`), drag-and-drop (`public.file-url`), Open / Open With, Reveal in Finder, Open in Terminal, Copy Path / Copy File, Share Sheet (AirDrop/Mail/Messages), Rename, Duplicate, New Folder, safe Move to Trash (`FileManager.trashItem`), and optional `NSFileViewer` registration.
+  - **Real Finder Sidebar & Instant Switching:** Favorites (`Applications`, `Desktop`, `Documents`, `Downloads`, Home, `Pictures`, `Music`, `Movies`, `Trash`), `iCloud Drive`, Pinned Folders, `Macintosh HD` & mounted Volumes — with off-main-thread cooperative listing, bounded revisit caching (`0.056 ms` cached revisits), and debounced recursive prewarming. Includes `Space` Quick Look (`QLPreviewPanel`), drag-and-drop (`public.file-url`), Open / Open With, Reveal in Finder, Open in Terminal, Copy Path / Copy File, Share Sheet (AirDrop/Mail/Messages), Rename, Duplicate, New Folder, safe Move to Trash (`FileManager.trashItem`), and crash-free `CFPreferences`-backed `NSFileViewer` registration.
 - **100% `sharkdp/fd` Parity:**
   - Bundles `fd` (`v10.5.2`) inside `FuzzyFinder.app/Contents/Helpers/fd` with zero Homebrew or external runtime dependencies.
   - Supports **Fuzzy** (default), **Regex**, **Glob** (`--glob`), **Fixed Strings** (`--fixed-strings`), and **Exact** (`--exact`) modes; smart-case / `-s` / `-i`; `-H` hidden; `-I` no-ignore; `-L` follow links; `-p` full path; `-t` (`f`/`d`/`l`/`x`/`e`); `-e` extensions; `-d` max depth; `-S` size; `--changed-within`; `-E` excludes; and a live equivalent `fd` CLI command bar with one-click copy.
@@ -67,13 +67,14 @@
 | Bundled `fd` live filtered subprocess | **104.9 ms** median |
 | Pure Swift `FileManager.enumerator` (no `.gitignore`) | **750.1 ms** (8.3× slower) |
 | In-memory Swift UTF-8 fuzzy matcher (102k entries, `-O`) | **1.42 ms** median, **1.45 ms** p95 |
+| Cached sidebar folder revisit (1,200-file folders, PR #4) | **0.056 ms** median (down from **90.07 ms**) |
 
 ---
 
-## Installation
+## Installation & Auto-Updates
 
-1. Download `FuzzyFinder.dmg` from the [GitHub Releases](https://github.com/akshat2474/fuzzyfinder/releases) page.
-2. Verify the download checksum against `SHA256SUMS.txt`:
+1. Download the latest `FuzzyFinder.dmg` from **[fuzzyfinder.vercel.app](https://fuzzyfinder.vercel.app)** or direct from **[GitHub Releases](https://github.com/akshat2474/fuzzyfinder/releases/latest/download/FuzzyFinder.dmg)**.
+2. *(Optional)* Verify the download checksum against `SHA256SUMS.txt`:
    ```bash
    shasum -a 256 -c SHA256SUMS.txt
    ```
@@ -82,6 +83,8 @@
    ```bash
    xattr -dr com.apple.quarantine /Applications/FuzzyFinder.app
    ```
+5. **First launch & background mode:** FuzzyFinder opens a quick 3-step **Welcome Guide** on first launch, then runs silently in the background like Raycast (Dock & Menu Bar icons off by default). Press **`⌃ Space`** anywhere to search, or click the Quick Panel **gear icon (`⌘,`)** anytime to open Settings, toggle Dock/Menu Bar visibility, or check for updates.
+6. **Automatic updates (Sparkle 2):** FuzzyFinder checks [appcast.xml](appcast.xml) automatically every 24 hours and verifies every update with an EdDSA (`ed25519`) signature — no manual re-downloads needed after `v0.2.7+`.
 
 ---
 
@@ -90,6 +93,8 @@
 | Shortcut | Action |
 |---|---|
 | `⌃ Space` | Toggle standalone Quick Search panel (customizable in Settings) |
+| `⌘ ,` | Open Settings (works from Quick Panel or Finder window) |
+| `⌫` | Go to parent folder in Quick Panel (when search query is empty) |
 | `⌘ 1` / `⌘ 2` / `⌘ 3` | Switch view: Icons / List / Columns |
 | `⇧ ⌘ .` | Show / hide hidden files (`--hidden`) |
 | `⌥ ⌘ P` | Show / hide Preview Inspector |
@@ -157,4 +162,4 @@ Thanks to everyone who has helped build and polish FuzzyFinder:
 ## Attribution & License
 
 - FuzzyFinder is licensed under the [MIT License](LICENSE).
-- Bundles [`sharkdp/fd`](https://github.com/sharkdp/fd) (dual-licensed MIT / Apache-2.0). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/FD_PARITY_SPEC.md](docs/FD_PARITY_SPEC.md).
+- Bundles [`sharkdp/fd`](https://github.com/sharkdp/fd) (dual-licensed MIT / Apache-2.0) and [`Sparkle`](https://github.com/sparkle-project/Sparkle) (MIT License) for EdDSA-verified auto-updates. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/FD_PARITY_SPEC.md](docs/FD_PARITY_SPEC.md).
