@@ -623,6 +623,7 @@ public final class SearchViewModel {
     }
 
     private func prewarmIndexInBackground(for key: IndexKey) {
+        guard FileIndex.shouldAllowInMemoryIndex(for: key.rootPath) else { return }
         prewarmTask?.cancel()
         prewarmTask = Task.detached(priority: .utility) { [fileIndex] in
             guard let stats = try? await fileIndex.ensureIndexed(key: key) else { return }

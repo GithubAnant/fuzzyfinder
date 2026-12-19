@@ -13,7 +13,8 @@ public final class IconCache {
     private let specialFolderPaths: Set<String>
 
     private init() {
-        cache.countLimit = 1024
+        cache.countLimit = 128
+        cache.totalCostLimit = 8 * 1024 * 1024
         self.genericFolderIcon = NSWorkspace.shared.icon(for: .folder)
 
         let home = NSHomeDirectory()
@@ -42,7 +43,7 @@ public final class IconCache {
         }
 
         let resolved = loadIcon(forPath: path, isDirectory: isDirectory, isAppBundle: isAppBundle)
-        cache.setObject(resolved, forKey: key as NSString)
+        cache.setObject(resolved, forKey: key as NSString, cost: 64 * 1024)
         return resolved
     }
 
