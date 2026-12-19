@@ -23,6 +23,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         settings.onHotKeyChanged = { [weak self] preset in
             self?.registerHotKey(preset)
         }
+        applyLaunchArguments()
     }
 
     /// Handles folders/files handed to FuzzyFinder via NSFileViewer ("Reveal in Finder") or Dock drops.
@@ -38,7 +39,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     func toggleQuickPanel() {
-        quickPanelController.toggle()
+        quickPanelController.toggle(rootPath: mainViewModel.query.rootPath)
     }
 
     func openMainWindow(at path: String? = nil) {
@@ -56,6 +57,31 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self?.toggleQuickPanel()
         }
     }
+
+    private func applyLaunchArguments() {
+        let env = ProcessInfo.processInfo.environment
+        if let root = env["FUZZYFINDER_OPEN_PATH"], !root.isEmpty {
+            mainViewModel.navigateTo(path: root, pushHistory: false, clearPattern: true)
+        }
+        if let modeStr = env["FUZZYFINDER_VIEW_MODE"], let mode = FinderViewMode(rawValue: modeStr) {
+            AppSettings.shared.viewMode = mode
+        }
+        if let query = env["FUZZYFINDER_INITIAL_QUERY"], !query.isEmpty {
+            mainViewModel.query.pattern = query
+            mainViewModel.scheduleSearch(debounceMs: 0)
+        }
+        if env["FUZZYFINDER_SHOW_INSPECTOR"] == "1" {
+            mainViewModel.showInspector = true
+        }
+        if env["FUZZYFINDER_OPEN_QUICK_PANEL"] == "1" {
+            let panelRoot = env["FUZZYFINDER_OPEN_PATH"]
+            let panelQuery = env["FUZZYFINDER_INITIAL_QUERY"]
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self.quickPanelController.show(rootPath: panelRoot, initialQuery: panelQuery)
+            }
+        }
+    }
 }
 
 @main
@@ -66,6 +92,7 @@ struct FuzzyFinderApp: App {
         WindowGroup("FuzzyFinder", id: "main") {
             BrowserWindowView(viewModel: coordinator.mainViewModel)
         }
+        .windowToolbarStyle(.unified)
         .commands {
             appCommands
         }
@@ -128,7 +155,7 @@ struct FuzzyFinderApp: App {
             }
             .keyboardShortcut("d", modifiers: .command)
 
-            Button("Copy Path") {
+            Button("Copy Pathname") {
                 coordinator.mainViewModel.copySelectedPath()
             }
             .keyboardShortcut("c", modifiers: [.command, .option])
@@ -137,6 +164,35 @@ struct FuzzyFinderApp: App {
                 coordinator.mainViewModel.trashSelected()
             }
             .keyboardShortcut(.delete, modifiers: .command)
+        }
+
+        CommandMenu("View") {
+            Button("as Icons") { AppSettings.shared.viewMode = .icons }
+                .keyboardShortcut("1", modifiers: .command)
+
+            Button("as List") { AppSettings.shared.viewMode = .list }
+                .keyboardShortcut("2", modifiers: .command)
+
+            Button("as Columns") { AppSettings.shared.viewMode = .columns }
+                .keyboardShortcut("3", modifiers: .command)
+
+            Divider()
+
+            Button("Show / Hide Hidden Files") {
+                coordinator.mainViewModel.query.includeHidden.toggle()
+                coordinator.mainViewModel.scheduleSearch(debounceMs: 0)
+            }
+            .keyboardShortcut(".", modifiers: [.command, .shift])
+
+            Button("Show / Hide Preview Inspector") {
+                coordinator.mainViewModel.showInspector.toggle()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+
+            Button("Show / Hide fd Filters") {
+                coordinator.mainViewModel.showFilters.toggle()
+            }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
         }
 
         CommandMenu("Go") {
@@ -163,6 +219,9 @@ struct FuzzyFinderApp: App {
 
             Button("Desktop") { coordinator.mainViewModel.navigateTo(path: "\(NSHomeDirectory())/Desktop") }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+
+            Button("Documents") { coordinator.mainViewModel.navigateTo(path: "\(NSHomeDirectory())/Documents") }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
 
             Button("Downloads") { coordinator.mainViewModel.navigateTo(path: "\(NSHomeDirectory())/Downloads") }
                 .keyboardShortcut("l", modifiers: [.command, .option])

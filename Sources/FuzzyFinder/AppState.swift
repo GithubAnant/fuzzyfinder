@@ -3,6 +3,36 @@ import Foundation
 import FuzzyFinderCore
 import Observation
 
+public enum FinderViewMode: String, CaseIterable, Identifiable, Sendable {
+    case icons = "Icons"
+    case list = "List"
+    case columns = "Columns"
+
+    public var id: String { rawValue }
+
+    public var symbol: String {
+        switch self {
+        case .icons: return "square.grid.2x2"
+        case .list: return "list.bullet"
+        case .columns: return "rectangle.split.3x1"
+        }
+    }
+}
+
+public struct ColumnPane: Identifiable, Sendable {
+    public let id: String
+    public let directoryPath: String
+    public var items: [FinderRowItem]
+    public var selectedPath: String?
+
+    public init(directoryPath: String, items: [FinderRowItem], selectedPath: String? = nil) {
+        self.id = directoryPath
+        self.directoryPath = directoryPath
+        self.items = items
+        self.selectedPath = selectedPath
+    }
+}
+
 @MainActor
 @Observable
 public final class AppSettings {
@@ -19,6 +49,10 @@ public final class AppSettings {
 
     public var defaultRootPath: String {
         didSet { defaults.set(defaultRootPath, forKey: "defaultRootPath") }
+    }
+
+    public var viewMode: FinderViewMode {
+        didSet { defaults.set(viewMode.rawValue, forKey: "finderViewMode") }
     }
 
     public var defaultIncludeHidden: Bool {
@@ -41,8 +75,10 @@ public final class AppSettings {
 
     private init() {
         let savedPreset = defaults.string(forKey: "hotKeyPreset").flatMap(HotKeyPreset.init(rawValue:))
+        let savedView = defaults.string(forKey: "finderViewMode").flatMap(FinderViewMode.init(rawValue:))
         self.hotKeyPreset = savedPreset ?? .optionSpace
         self.defaultRootPath = defaults.string(forKey: "defaultRootPath") ?? NSHomeDirectory()
+        self.viewMode = savedView ?? .list
         self.defaultIncludeHidden = defaults.bool(forKey: "defaultIncludeHidden")
         self.defaultNoIgnore = defaults.bool(forKey: "defaultNoIgnore")
         self.defaultFullPath = defaults.bool(forKey: "defaultFullPath")
@@ -64,10 +100,15 @@ public final class AppSettings {
 @Observable
 public final class SearchViewModel {
     public var query: FDQuery
-    public var results: [SearchResultItem] = []
+    public var rows: [FinderRowItem] = []
+    public var columnPanes: [ColumnPane] = []
     public var selectedID: String?
     public var selectedMetadata: FileMetadata?
     public var selectedPreview: FilePreviewContent?
+
+    public var sortField: FinderSortField = .name
+    public var sortAscending: Bool = true
+    public var forceRecursiveBrowse: Bool = false
 
     public var isSearching: Bool = false
     public var isIndexing: Bool = false
@@ -77,11 +118,12 @@ public final class SearchViewModel {
     public var usedInMemoryIndex: Bool = true
     public var effectiveCommand: String = ""
     public var fdVersionText: String = "fd"
+    public var availableDiskSpace: String = ""
     public var errorMessage: String?
     public var toastMessage: String?
 
     public var showFilters: Bool = false
-    public var showInspector: Bool = true
+    public var showInspector: Bool = false
     public var extensionInput: String = ""
     public var excludeInput: String = ""
     public var maxDepthInput: String = ""
@@ -93,15 +135,23 @@ public final class SearchViewModel {
 
     public let fileIndex: FileIndex
     private let runner: FDRunner
+    private let alwaysRecursive: Bool
     private var searchTask: Task<Void, Never>?
+    private var prewarmTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
-    public init(rootPath: String? = nil, fileIndex: FileIndex? = nil, runner: FDRunner = FDRunner()) {
+    public init(
+        rootPath: String? = nil,
+        fileIndex: FileIndex? = nil,
+        runner: FDRunner = FDRunner(),
+        alwaysRecursive: Bool = false
+    ) {
         let settings = AppSettings.shared
         let initialRoot = rootPath ?? settings.defaultRootPath
         self.runner = runner
         self.fileIndex = fileIndex ?? FileIndex(runner: runner)
+        self.alwaysRecursive = alwaysRecursive
         self.query = FDQuery(
             pattern: "",
             rootPath: initialRoot,
@@ -121,16 +171,39 @@ public final class SearchViewModel {
             await self.fileIndex.setInvalidationHandler { [weak self] invalidatedRoot in
                 Task { @MainActor in
                     guard let self, self.query.rootPath == invalidatedRoot else { return }
-                    self.scheduleSearch(debounceMs: 120)
+                    self.scheduleSearch(debounceMs: 140)
                 }
             }
             self.scheduleSearch(debounceMs: 0)
         }
     }
 
-    public var selectedItem: SearchResultItem? {
+    public var isRecursiveSearchActive: Bool {
+        if alwaysRecursive || forceRecursiveBrowse { return true }
+        if !query.pattern.trimmingCharacters(in: .whitespaces).isEmpty { return true }
+        if query.mode != .fuzzy { return true }
+        if !query.fileTypes.isEmpty || !query.normalizedExtensions.isEmpty { return true }
+        if query.maxDepth != nil || query.minDepth != nil { return true }
+        if query.hasAdvancedFDFilters { return true }
+        return false
+    }
+
+    public var currentFolderName: String {
+        if query.rootPath == "/" { return "Macintosh HD" }
+        return URL(fileURLWithPath: query.rootPath).lastPathComponent
+    }
+
+    public var selectedItem: FinderRowItem? {
         guard let selectedID else { return nil }
-        return results.first { $0.id == selectedID }
+        if let row = rows.first(where: { $0.id == selectedID }) {
+            return row
+        }
+        for pane in columnPanes {
+            if let match = pane.items.first(where: { $0.id == selectedID }) {
+                return match
+            }
+        }
+        return nil
     }
 
     public var canGoBack: Bool { !backStack.isEmpty }
@@ -139,10 +212,9 @@ public final class SearchViewModel {
 
     public var breadcrumbComponents: [(name: String, path: String)] {
         let url = URL(fileURLWithPath: query.rootPath).standardizedFileURL
-        let parts = url.pathComponents
         var crumbs: [(String, String)] = []
         var running = ""
-        for part in parts {
+        for part in url.pathComponents {
             if part == "/" {
                 running = "/"
                 crumbs.append(("Macintosh HD", "/"))
@@ -152,6 +224,19 @@ public final class SearchViewModel {
             }
         }
         return crumbs
+    }
+
+    public func setSort(field: FinderSortField) {
+        if sortField == field {
+            sortAscending.toggle()
+        } else {
+            sortField = field
+            sortAscending = (field == .name || field == .kind)
+        }
+        if !isRecursiveSearchActive {
+            rows = DirectoryListing.sort(rows, by: sortField, ascending: sortAscending)
+            reloadColumnPanes()
+        }
     }
 
     public func syncFilterInputsAndSearch() {
@@ -180,6 +265,7 @@ public final class SearchViewModel {
         query.sizeFilter = nil
         query.changedWithin = nil
         query.changedBefore = nil
+        forceRecursiveBrowse = false
         extensionInput = ""
         excludeInput = ""
         maxDepthInput = ""
@@ -206,9 +292,12 @@ public final class SearchViewModel {
         scheduleSearch(debounceMs: 0)
     }
 
-    public func scheduleSearch(debounceMs: UInt64 = 20) {
+    public func scheduleSearch(debounceMs: UInt64 = 16) {
         searchTask?.cancel()
         let snapshotQuery = query
+        let recursive = isRecursiveSearchActive
+        let currentSort = sortField
+        let currentAsc = sortAscending
         effectiveCommand = snapshotQuery.shellCommandPreview()
 
         searchTask = Task {
@@ -216,7 +305,44 @@ public final class SearchViewModel {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
             guard !Task.isCancelled else { return }
-            await executeSearch(for: snapshotQuery)
+
+            if recursive {
+                await executeRecursiveSearch(for: snapshotQuery)
+            } else {
+                await executeDirectFolderBrowse(
+                    for: snapshotQuery,
+                    sortBy: currentSort,
+                    ascending: currentAsc
+                )
+            }
+        }
+    }
+
+    public func selectInColumn(paneIndex: Int, item: FinderRowItem) {
+        guard paneIndex < columnPanes.count else { return }
+        columnPanes[paneIndex].selectedPath = item.fullPath
+        if columnPanes.count > paneIndex + 1 {
+            columnPanes.removeSubrange((paneIndex + 1)..<columnPanes.count)
+        }
+        select(id: item.id)
+
+        guard item.isDirectory && !item.isAppBundle else { return }
+        let includeHidden = query.includeHidden
+        let field = sortField
+        let asc = sortAscending
+        let path = item.fullPath
+        Task {
+            let children = await Task.detached(priority: .userInitiated) {
+                (try? DirectoryListing.listDirectChildren(
+                    of: path,
+                    includeHidden: includeHidden,
+                    sortBy: field,
+                    ascending: asc
+                )) ?? []
+            }.value
+            guard !Task.isCancelled else { return }
+            guard paneIndex < columnPanes.count, columnPanes[paneIndex].selectedPath == path else { return }
+            columnPanes.append(ColumnPane(directoryPath: path, items: children))
         }
     }
 
@@ -230,8 +356,8 @@ public final class SearchViewModel {
                 guard !Task.isCancelled else { return }
                 indexedEntryCount = stats.entryCount
                 isIndexing = false
-                showToast("Re-indexed \(stats.entryCount.formatted()) items in \(Int(stats.seedElapsedMs)) ms")
-                await executeSearch(for: query)
+                showToast("Indexed \(stats.entryCount.formatted()) items in \(Int(stats.seedElapsedMs)) ms")
+                scheduleSearch(debounceMs: 0)
             } catch is CancellationError {
                 isIndexing = false
             } catch {
@@ -284,13 +410,13 @@ public final class SearchViewModel {
     }
 
     public func moveSelection(delta: Int) {
-        guard !results.isEmpty else { return }
-        guard let currentID = selectedID, let idx = results.firstIndex(where: { $0.id == currentID }) else {
-            select(id: results.first?.id)
+        guard !rows.isEmpty else { return }
+        guard let currentID = selectedID, let idx = rows.firstIndex(where: { $0.id == currentID }) else {
+            select(id: rows.first?.id)
             return
         }
-        let nextIdx = max(0, min(results.count - 1, idx + delta))
-        select(id: results[nextIdx].id)
+        let nextIdx = max(0, min(rows.count - 1, idx + delta))
+        select(id: rows[nextIdx].id)
     }
 
     public func openSelected() {
@@ -402,6 +528,10 @@ public final class SearchViewModel {
         }
     }
 
+    private func reloadColumnPanes() {
+        columnPanes = [ColumnPane(directoryPath: query.rootPath, items: rows, selectedPath: selectedID)]
+    }
+
     private func invalidateAndRefresh() {
         let root = query.rootPath
         Task {
@@ -410,14 +540,78 @@ public final class SearchViewModel {
         }
     }
 
-    private func executeSearch(for targetQuery: FDQuery) async {
+    private func executeDirectFolderBrowse(
+        for targetQuery: FDQuery,
+        sortBy: FinderSortField,
+        ascending: Bool
+    ) async {
+        isSearching = true
+        errorMessage = nil
+        let rootPath = targetQuery.rootPath
+        let includeHidden = targetQuery.includeHidden
+
+        let started = CFAbsoluteTimeGetCurrent()
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<([FinderRowItem], String), Error> in
+            do {
+                let items = try DirectoryListing.listDirectChildren(
+                    of: rootPath,
+                    includeHidden: includeHidden,
+                    sortBy: sortBy,
+                    ascending: ascending
+                )
+                let space = DirectoryListing.availableDiskSpaceText(for: rootPath) ?? ""
+                return .success((items, space))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        guard !Task.isCancelled else { return }
+        isSearching = false
+
+        switch result {
+        case .success(let (listed, diskText)):
+            rows = listed
+            columnPanes = [ColumnPane(directoryPath: rootPath, items: listed)]
+            totalMatchCount = listed.count
+            availableDiskSpace = diskText
+            lastElapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
+            usedInMemoryIndex = false
+            if let selectedID, rows.contains(where: { $0.id == selectedID }) {
+                loadSelectionDetails()
+            } else {
+                select(id: nil)
+            }
+            prewarmIndexInBackground(for: targetQuery.indexKey)
+        case .failure(let error):
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func prewarmIndexInBackground(for key: IndexKey) {
+        prewarmTask?.cancel()
+        prewarmTask = Task.detached(priority: .utility) { [fileIndex] in
+            guard let stats = try? await fileIndex.ensureIndexed(key: key) else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.query.indexKey == key else { return }
+                self.indexedEntryCount = stats.entryCount
+            }
+        }
+    }
+
+    private func executeRecursiveSearch(for targetQuery: FDQuery) async {
         isSearching = true
         errorMessage = nil
         do {
-            let response = try await fileIndex.search(query: targetQuery, limit: 500)
+            let response = try await fileIndex.search(query: targetQuery, limit: 300)
             guard !Task.isCancelled else { return }
 
-            results = response.items
+            let hydrated = await Task.detached(priority: .userInitiated) {
+                DirectoryListing.hydrate(searchItems: response.items)
+            }.value
+            guard !Task.isCancelled else { return }
+
+            rows = hydrated
             totalMatchCount = response.totalMatchCount
             indexedEntryCount = response.indexedEntryCount
             lastElapsedMs = response.elapsedMs
@@ -425,10 +619,10 @@ public final class SearchViewModel {
             effectiveCommand = response.effectiveCommand
             isSearching = false
 
-            if let selectedID, results.contains(where: { $0.id == selectedID }) {
+            if let selectedID, rows.contains(where: { $0.id == selectedID }) {
                 loadSelectionDetails()
             } else {
-                select(id: results.first?.id)
+                select(id: rows.first?.id)
             }
         } catch is CancellationError {
             isSearching = false
@@ -450,7 +644,9 @@ public final class SearchViewModel {
         QuickLookCoordinator.shared.updateSelection([item.url])
         let url = item.url
         previewTask = Task {
-            let meta = FileMetadata.inspect(url: url)
+            let meta = await Task.detached(priority: .userInitiated) {
+                FileMetadata.inspect(url: url)
+            }.value
             guard !Task.isCancelled else { return }
             selectedMetadata = meta
 

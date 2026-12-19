@@ -15,20 +15,26 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private let onOpenInBrowser: (String) -> Void
 
     public init(fileIndex: FileIndex, onOpenInBrowser: @escaping (String) -> Void) {
-        self.viewModel = SearchViewModel(fileIndex: fileIndex)
+        self.viewModel = SearchViewModel(fileIndex: fileIndex, alwaysRecursive: true)
         self.onOpenInBrowser = onOpenInBrowser
         super.init()
     }
 
-    public func toggle() {
+    public func toggle(rootPath: String? = nil) {
         if let panel, panel.isVisible {
             hide()
         } else {
-            show()
+            show(rootPath: rootPath)
         }
     }
 
-    public func show() {
+    public func show(rootPath: String? = nil, initialQuery: String? = nil) {
+        if let rootPath {
+            viewModel.navigateTo(path: rootPath, pushHistory: false, clearPattern: initialQuery == nil)
+        }
+        if let initialQuery {
+            viewModel.query.pattern = initialQuery
+        }
         let targetPanel = ensurePanel()
         positionOnActiveScreen(targetPanel)
         NSApp.activate(ignoringOtherApps: true)
@@ -145,9 +151,14 @@ private struct QuickPanelView: View {
             Divider()
 
             ScrollViewReader { proxy in
-                List(viewModel.results.prefix(80), selection: $viewModel.selectedID) { item in
+                List(viewModel.rows.prefix(80), selection: $viewModel.selectedID) { item in
                     HStack(spacing: 10) {
-                        FileIconView(path: item.fullPath, size: 24)
+                        FileIconView(
+                            path: item.fullPath,
+                            isDirectory: item.isDirectory,
+                            isAppBundle: item.isAppBundle,
+                            size: 24
+                        )
                         VStack(alignment: .leading, spacing: 1) {
                             HighlightedText(
                                 text: item.name,
@@ -187,7 +198,7 @@ private struct QuickPanelView: View {
             Divider()
 
             HStack(spacing: 12) {
-                Text(URL(fileURLWithPath: viewModel.query.rootPath).lastPathComponent)
+                Text(viewModel.currentFolderName)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 

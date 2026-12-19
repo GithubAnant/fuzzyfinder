@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Renders text with fuzzy-matched character indices subtly emphasized in the system accent color.
-struct HighlightedText: View {
+/// Renders text with fuzzy-matched character indices highlighted in accent color.
+/// Fast-paths plain `Text` when `matchedIndices` is empty so window resizing allocates zero `AttributedString`s.
+struct HighlightedText: View, Equatable {
     let text: String
     let matchedIndices: [Int]
     let baseColor: Color
@@ -20,21 +21,29 @@ struct HighlightedText: View {
         self.font = font
     }
 
-    var body: some View {
-        Text(attributedString)
-            .font(font)
-            .lineLimit(1)
-            .truncationMode(.middle)
+    nonisolated static func == (lhs: HighlightedText, rhs: HighlightedText) -> Bool {
+        lhs.text == rhs.text &&
+        lhs.matchedIndices == rhs.matchedIndices &&
+        lhs.baseColor == rhs.baseColor
     }
 
-    private var attributedString: AttributedString {
-        let normalized = text.precomposedStringWithCanonicalMapping
-        guard !matchedIndices.isEmpty else {
-            var plain = AttributedString(normalized)
-            plain.foregroundColor = baseColor
-            return plain
+    var body: some View {
+        if matchedIndices.isEmpty {
+            Text(text)
+                .font(font)
+                .foregroundStyle(baseColor)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } else {
+            Text(buildAttributedString())
+                .font(font)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
+    }
 
+    private func buildAttributedString() -> AttributedString {
+        let normalized = text.precomposedStringWithCanonicalMapping
         let indexSet = Set(matchedIndices)
         var result = AttributedString()
         for (idx, char) in normalized.enumerated() {
@@ -48,25 +57,6 @@ struct HighlightedText: View {
             result.append(segment)
         }
         return result
-    }
-}
-
-/// Cached macOS file icon view using `NSWorkspace.shared.icon(forFile:)`.
-struct FileIconView: View {
-    let path: String
-    let size: CGFloat
-
-    var body: some View {
-        Image(nsImage: iconImage)
-            .resizable()
-            .interpolation(.high)
-            .frame(width: size, height: size)
-    }
-
-    private var iconImage: NSImage {
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: size, height: size)
-        return icon
     }
 }
 
