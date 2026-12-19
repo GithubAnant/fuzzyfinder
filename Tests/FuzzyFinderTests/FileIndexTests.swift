@@ -14,6 +14,7 @@ struct FileIndexTests {
         try "initial".write(to: root.appendingPathComponent("alpha.txt"), atomically: true, encoding: .utf8)
 
         let index = FileIndex(enableWatcher: true)
+        _ = try await index.ensureIndexed(key: IndexKey(rootPath: root.path))
         let initial = try await index.search(query: FDQuery(pattern: "bravo", rootPath: root.path, mode: .fuzzy))
         #expect(initial.items.isEmpty)
 

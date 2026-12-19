@@ -136,29 +136,29 @@ public actor AppCatalog {
         }
 
         for child in children {
-            let ext = child.pathExtension.lowercased()
-            if ext == "app" {
+            if child.pathExtension.lowercased() == "app" {
                 let normalized = child.standardizedFileURL.path
                 if seen.insert(normalized).inserted {
                     apps.append(InstalledApp(path: normalized))
                 }
                 continue
             }
-
-            if depth < maxDepth {
-                let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-                if (vals?.isDirectory ?? false) && !(vals?.isPackage ?? false) {
-                    collectApps(
-                        in: child.path,
-                        depth: depth + 1,
-                        maxDepth: maxDepth,
-                        fm: fm,
-                        seen: &seen,
-                        into: &apps
-                    )
-                }
+            if depth < maxDepth && isExplorableSubdirectory(child) {
+                collectApps(
+                    in: child.path,
+                    depth: depth + 1,
+                    maxDepth: maxDepth,
+                    fm: fm,
+                    seen: &seen,
+                    into: &apps
+                )
             }
         }
+    }
+
+    private static func isExplorableSubdirectory(_ url: URL) -> Bool {
+        let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return (vals?.isDirectory ?? false) && !(vals?.isPackage ?? false)
     }
 
     private func scoreApp(

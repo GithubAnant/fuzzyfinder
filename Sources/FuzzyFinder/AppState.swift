@@ -645,25 +645,9 @@ public final class SearchViewModel {
         isSearching = true
         errorMessage = nil
 
-        let shouldQueryApps = includeApplications
-            && !targetQuery.pattern.trimmingCharacters(in: .whitespaces).isEmpty
-            && targetQuery.normalizedExtensions.isEmpty
-            && targetQuery.fileTypes.isEmpty
-
-        let appMatches: [FinderRowItem] = shouldQueryApps
-            ? await appCatalog.search(query: targetQuery.pattern, caseMode: targetQuery.caseMode, limit: 8)
-            : []
-
+        let appMatches = await fetchAppMatches(for: targetQuery)
         guard !Task.isCancelled, generation == searchGeneration else { return }
-
-        // Surface matching macOS Applications immediately (< 1 ms) even if a cold folder search is still running.
-        if !appMatches.isEmpty {
-            rows = appMatches
-            totalMatchCount = appMatches.count
-            if selectedID == nil || !rows.contains(where: { $0.id == selectedID }) {
-                select(id: rows.first?.id)
-            }
-        }
+        presentImmediateAppMatches(appMatches)
 
         do {
             let response = try await fileIndex.search(query: targetQuery, limit: 150)
@@ -674,31 +658,55 @@ public final class SearchViewModel {
             }.value
             guard !Task.isCancelled, generation == searchGeneration else { return }
 
-            let merged = Self.mergeApplications(appMatches, withFiles: hydrated)
-            rows = merged
-            totalMatchCount = response.totalMatchCount + appMatches.count
-            indexedEntryCount = response.indexedEntryCount
-            lastElapsedMs = response.elapsedMs
-            usedInMemoryIndex = response.usedInMemoryIndex
-            effectiveCommand = response.effectiveCommand
-            isSearching = false
-
-            if let selectedID, rows.contains(where: { $0.id == selectedID }) {
-                loadSelectionDetails()
-            } else {
-                select(id: rows.first?.id)
-            }
+            applySearchResponse(response, hydratedFiles: hydrated, appMatches: appMatches)
         } catch is CancellationError {
-            if generation == searchGeneration {
-                isSearching = false
-            }
+            finishSearchIfCurrent(generation: generation, error: nil, hadApps: !appMatches.isEmpty)
         } catch {
-            if generation == searchGeneration {
-                isSearching = false
-                if appMatches.isEmpty {
-                    errorMessage = error.localizedDescription
-                }
-            }
+            finishSearchIfCurrent(generation: generation, error: error, hadApps: !appMatches.isEmpty)
+        }
+    }
+
+    private func fetchAppMatches(for targetQuery: FDQuery) async -> [FinderRowItem] {
+        guard includeApplications else { return [] }
+        guard !targetQuery.pattern.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        guard targetQuery.normalizedExtensions.isEmpty && targetQuery.fileTypes.isEmpty else { return [] }
+        return await appCatalog.search(query: targetQuery.pattern, caseMode: targetQuery.caseMode, limit: 8)
+    }
+
+    private func presentImmediateAppMatches(_ appMatches: [FinderRowItem]) {
+        guard !appMatches.isEmpty else { return }
+        rows = appMatches
+        totalMatchCount = appMatches.count
+        if selectedID == nil || !rows.contains(where: { $0.id == selectedID }) {
+            select(id: rows.first?.id)
+        }
+    }
+
+    private func applySearchResponse(
+        _ response: SearchResponse,
+        hydratedFiles: [FinderRowItem],
+        appMatches: [FinderRowItem]
+    ) {
+        rows = Self.mergeApplications(appMatches, withFiles: hydratedFiles)
+        totalMatchCount = response.totalMatchCount + appMatches.count
+        indexedEntryCount = response.indexedEntryCount
+        lastElapsedMs = response.elapsedMs
+        usedInMemoryIndex = response.usedInMemoryIndex
+        effectiveCommand = response.effectiveCommand
+        isSearching = false
+
+        if let selectedID, rows.contains(where: { $0.id == selectedID }) {
+            loadSelectionDetails()
+        } else {
+            select(id: rows.first?.id)
+        }
+    }
+
+    private func finishSearchIfCurrent(generation: UInt64, error: Error?, hadApps: Bool) {
+        guard generation == searchGeneration else { return }
+        isSearching = false
+        if let error, !hadApps {
+            errorMessage = error.localizedDescription
         }
     }
 
