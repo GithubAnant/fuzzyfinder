@@ -107,4 +107,24 @@ struct FileOperationsTests {
         #expect(preview.contains("--extension swift"))
         #expect(preview.contains("'my file'"))
     }
+
+    @Test("DirectoryListing returns direct folder children sorted accurately")
+    func directoryListingDirectChildren() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff_dirlist_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("BetaFolder"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try "a".write(to: root.appendingPathComponent("alpha.txt"), atomically: true, encoding: .utf8)
+        try "nested".write(to: root.appendingPathComponent("BetaFolder/deep_hidden.txt"), atomically: true, encoding: .utf8)
+        try "secret".write(to: root.appendingPathComponent(".dotfile"), atomically: true, encoding: .utf8)
+
+        let visible = try DirectoryListing.listDirectChildren(of: root.path, includeHidden: false, sortBy: .name, ascending: true)
+        #expect(visible.map(\.name) == ["alpha.txt", "BetaFolder"])
+
+        let withHidden = try DirectoryListing.listDirectChildren(of: root.path, includeHidden: true, sortBy: .name, ascending: true)
+        #expect(withHidden.contains(where: { $0.name == ".dotfile" }))
+        #expect(!withHidden.contains(where: { $0.name == "deep_hidden.txt" }))
+        #expect(DirectoryListing.availableDiskSpaceText(for: root.path) != nil)
+    }
 }
