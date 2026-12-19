@@ -102,4 +102,70 @@ struct FileIndexTests {
         #endif
         #expect(p95 < budgetMs, "Expected p95 fuzzy latency < \(budgetMs)ms on 20k files, got \(p95)ms")
     }
+
+    @Test("High-churn FSEvents never stall or return stale results while typing 'resume'")
+    func highChurnFSEventsStaleWhileRevalidate() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff_churn_\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent(".conda"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Library/Caches"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "cv".write(to: root.appendingPathComponent("Downloads/Resume.pdf"), atomically: true, encoding: .utf8)
+        try "tok".write(to: root.appendingPathComponent(".conda/aau_token"), atomically: true, encoding: .utf8)
+        try "cache".write(to: root.appendingPathComponent("Library/Caches/resume_tmp.dat"), atomically: true, encoding: .utf8)
+        for i in 0..<200 {
+            fm.createFile(atPath: root.appendingPathComponent("other_\(i).txt").path, contents: nil)
+        }
+
+        let index = FileIndex(enableWatcher: true)
+        _ = try await index.ensureIndexed(key: IndexKey(rootPath: root.path, includeHidden: true))
+
+        // Simulate continuous background filesystem churn while typing
+        let churnTask = Task.detached {
+            for tick in 0..<12 {
+                if Task.isCancelled { break }
+                let p = root.appendingPathComponent("churn_\(tick).tmp")
+                try? "x".write(to: p, atomically: true, encoding: .utf8)
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+        }
+        defer { churnTask.cancel() }
+
+        let result = try await index.search(
+            query: FDQuery(pattern: "resume", rootPath: root.path, mode: .fuzzy, includeHidden: true)
+        )
+        await index.clearCache()
+
+        #expect(result.totalMatchCount < 10, "Should only match 'resume' entries, not dump all files")
+        #expect(result.items.first?.name == "Resume.pdf", "User Resume.pdf must outrank Library/Caches & hidden files")
+    }
+
+    @Test("Cold-start fuzzy search returns accurate ranked matches immediately without waiting for full seed")
+    func coldStartLiveFallbackRanking() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff_cold_\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent(".conda"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Library/Caches"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "cv".write(to: root.appendingPathComponent("Downloads/Resume.pdf"), atomically: true, encoding: .utf8)
+        try "c".write(to: root.appendingPathComponent(".conda/resume_env.txt"), atomically: true, encoding: .utf8)
+        try "l".write(to: root.appendingPathComponent("Library/Caches/resume_cache.txt"), atomically: true, encoding: .utf8)
+
+        let index = FileIndex(enableWatcher: false)
+        let resp = try await index.search(
+            query: FDQuery(pattern: "resume", rootPath: root.path, mode: .fuzzy, includeHidden: true)
+        )
+        await index.clearCache()
+
+        #expect(resp.items.first?.name == "Resume.pdf")
+        #expect(FSEventsWatcher.isNoisyPath("/Users/akshat/Library/Caches/foo"))
+        #expect(FSEventsWatcher.isNoisyPath("/Users/akshat/.zsh_sessions/abc.session"))
+        #expect(!FSEventsWatcher.isNoisyPath("/Users/akshat/Downloads/Resume.pdf"))
+    }
 }
