@@ -9,22 +9,32 @@ public struct IndexedEntry: Sendable {
     public let lowerRelPathUTF8: [UInt8]
     public let extensionLower: String
     public let depth: Int
+    public let isHiddenPath: Bool
+    public let isSystemOrCachePath: Bool
 
     public init(fullPath: String, rootPrefix: String) {
-        self.fullPath = fullPath
-        let rel = Self.computeRelativePath(fullPath: fullPath, rootPrefix: rootPrefix)
+        let cleanedFull = Self.trimTrailingSlash(fullPath)
+        self.fullPath = cleanedFull
+
+        let rel = Self.computeRelativePath(fullPath: cleanedFull, rootPrefix: rootPrefix)
         self.relativePath = rel
 
-        let nsRel = rel as NSString
-        let baseName = nsRel.lastPathComponent
+        let baseName = Self.extractBaseName(from: rel)
         self.name = baseName
-        self.extensionLower = nsRel.pathExtension.lowercased()
+        self.extensionLower = Self.extractExtensionLower(from: baseName)
         self.depth = Self.computeDepth(relativePath: rel)
+        self.isHiddenPath = rel.hasPrefix(".") || rel.contains("/.")
+        self.isSystemOrCachePath = Self.detectSystemOrCache(relativePath: rel)
 
-        let foldedName = FuzzyMatcher.normalize(baseName, caseSensitive: false)
-        let foldedRel = FuzzyMatcher.normalize(rel, caseSensitive: false)
-        self.lowerNameUTF8 = Array(foldedName.utf8)
-        self.lowerRelPathUTF8 = Array(foldedRel.utf8)
+        self.lowerNameUTF8 = FuzzyMatcher.fastFoldUTF8(baseName)
+        self.lowerRelPathUTF8 = FuzzyMatcher.fastFoldUTF8(rel)
+    }
+
+    private static func trimTrailingSlash(_ path: String) -> String {
+        if path.count > 1 && path.hasSuffix("/") {
+            return String(path.dropLast())
+        }
+        return path
     }
 
     private static func computeRelativePath(fullPath: String, rootPrefix: String) -> String {
@@ -35,6 +45,20 @@ public struct IndexedEntry: Sendable {
         return fullPath
     }
 
+    private static func extractBaseName(from rel: String) -> String {
+        if let slashIdx = rel.lastIndex(of: "/") {
+            return String(rel[rel.index(after: slashIdx)...])
+        }
+        return rel
+    }
+
+    private static func extractExtensionLower(from baseName: String) -> String {
+        guard let dotIdx = baseName.lastIndex(of: "."), dotIdx != baseName.startIndex else {
+            return ""
+        }
+        return baseName[baseName.index(after: dotIdx)...].lowercased()
+    }
+
     private static func computeDepth(relativePath: String) -> Int {
         guard !relativePath.isEmpty else { return 0 }
         var slashes = 0
@@ -42,6 +66,22 @@ public struct IndexedEntry: Sendable {
             slashes += 1
         }
         return slashes + 1
+    }
+
+    private static func detectSystemOrCache(relativePath: String) -> Bool {
+        let noisyPrefixes = [
+            "Library/",
+            "node_modules/",
+            ".Trash/",
+            ".cache/",
+            ".npm/",
+            ".conda/",
+            ".zsh_sessions/"
+        ]
+        for prefix in noisyPrefixes where relativePath.hasPrefix(prefix) {
+            return true
+        }
+        return relativePath.contains("/Caches/") || relativePath.contains("/node_modules/")
     }
 }
 

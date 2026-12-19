@@ -40,8 +40,23 @@ public struct IndexStats: Sendable, Equatable {
     }
 }
 
-/// Watches a root directory via macOS FSEvents and invokes `onChange` on debounced file updates.
+/// Watches a root directory via macOS FSEvents, filtering noisy macOS cache/log churn so
+/// watching `~` never triggers constant re-indexing storms.
 public final class FSEventsWatcher: @unchecked Sendable {
+    private static let ignoredSubstrings = [
+        "/Library/Caches/",
+        "/Library/Logs/",
+        "/Library/Saved Application State/",
+        "/Library/HTTPStorages/",
+        "/Library/WebKit/",
+        "/Library/Application Support/Google/",
+        "/Library/Application Support/CrashReporter/",
+        "/.zsh_sessions/",
+        "/.Trash/",
+        "/.git/objects/",
+        "/.DS_Store"
+    ]
+
     private let queue = DispatchQueue(label: "com.akshat2474.fuzzyfinder.fsevents", qos: .utility)
     private var stream: FSEventStreamRef?
     private var debounceWorkItem: DispatchWorkItem?
@@ -73,6 +88,13 @@ public final class FSEventsWatcher: @unchecked Sendable {
                 self.stream = nil
             }
         }
+    }
+
+    public static func isNoisyPath(_ path: String) -> Bool {
+        for needle in ignoredSubstrings where path.contains(needle) {
+            return true
+        }
+        return false
     }
 
     private func startStream(rootPath: String) {
@@ -118,14 +140,18 @@ public final class FSEventsWatcher: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + debounceSeconds, execute: work)
     }
 
-    private static let eventCallback: FSEventStreamCallback = { _, info, numEvents, _, _, _ in
+    private static let eventCallback: FSEventStreamCallback = { _, info, numEvents, eventPaths, _, _ in
         guard numEvents > 0, let info else { return }
+        let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
+        let hasRelevantEvent = paths.isEmpty || paths.contains { !FSEventsWatcher.isNoisyPath($0) }
+        guard hasRelevantEvent else { return }
         let watcher = Unmanaged<FSEventsWatcher>.fromOpaque(info).takeUnretainedValue()
         watcher.scheduleNotification()
     }
 }
 
-/// Thread-safe, FSEvents-backed search index seeded by `sharkdp/fd`.
+/// Thread-safe, stale-while-revalidate search index seeded by `sharkdp/fd` and kept fresh by `FSEvents`.
+/// Heavy `fd` indexing runs detached off the actor so interactive keystrokes NEVER block or cancel index seeding.
 public actor FileIndex {
     private struct CachedSnapshot {
         var entries: [IndexedEntry]
@@ -136,6 +162,7 @@ public actor FileIndex {
     private let runner: FDRunner
     private let enableWatcher: Bool
     private var snapshots: [IndexKey: CachedSnapshot] = [:]
+    private var inFlightSeeds: [IndexKey: Task<CachedSnapshot, Error>] = [:]
     private var watchers: [String: FSEventsWatcher] = [:]
     private var onIndexInvalidated: (@Sendable (String) -> Void)?
 
@@ -156,6 +183,12 @@ public actor FileIndex {
         let normalized = IndexKey.normalizeRoot(rootPath)
         for key in snapshots.keys where key.rootPath == normalized {
             snapshots[key]?.isDirty = true
+            let entryCount = snapshots[key]?.stats.entryCount ?? 0
+            let age = Date().timeIntervalSince(snapshots[key]?.stats.lastUpdated ?? .distantPast)
+            // Small roots refresh eagerly in background; huge roots (>50k files) coalesce refreshes to >= 15s.
+            if entryCount < 50_000 || age >= 15.0 {
+                startBackgroundSeed(key: key)
+            }
         }
         onIndexInvalidated?(normalized)
     }
@@ -167,6 +200,10 @@ public actor FileIndex {
     }
 
     public func clearCache() {
+        for task in inFlightSeeds.values {
+            task.cancel()
+        }
+        inFlightSeeds.removeAll()
         snapshots.removeAll()
         for watcher in watchers.values {
             watcher.stop()
@@ -174,41 +211,15 @@ public actor FileIndex {
         watchers.removeAll()
     }
 
-    /// Pre-warms or refreshes the fd-backed index for the given key.
+    /// Ensures a snapshot exists for `key` (awaits seeding if none exists or `forceRefresh == true`).
     @discardableResult
     public func ensureIndexed(key: IndexKey, forceRefresh: Bool = false) async throws -> IndexStats {
         if !forceRefresh, let existing = snapshots[key], !existing.isDirty {
             return existing.stats
         }
-
-        let seedQuery = FDQuery(
-            pattern: "",
-            rootPath: key.rootPath,
-            mode: .regex,
-            includeHidden: key.includeHidden,
-            noIgnore: key.noIgnore,
-            noIgnoreVCS: key.noIgnoreVCS,
-            followLinks: key.followLinks,
-            excludes: key.excludes
-        )
-
-        let started = CFAbsoluteTimeGetCurrent()
-        let result = try await runner.execute(query: seedQuery, forIndexSeeding: true)
-        try Task.checkCancellation()
-
-        let prefix = rootPrefix(for: key.rootPath)
-        let entries = result.paths.map { IndexedEntry(fullPath: $0, rootPrefix: prefix) }
-        let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
-        let stats = IndexStats(
-            rootPath: key.rootPath,
-            entryCount: entries.count,
-            seedElapsedMs: elapsedMs,
-            lastUpdated: Date()
-        )
-
-        snapshots[key] = CachedSnapshot(entries: entries, stats: stats, isDirty: false)
-        ensureWatcher(for: key.rootPath)
-        return stats
+        let task = startOrJoinSeed(key: key, forceNew: forceRefresh)
+        let snapshot = try await task.value
+        return snapshot.stats
     }
 
     public func search(query: FDQuery, limit: Int = 500) async throws -> SearchResponse {
@@ -221,51 +232,198 @@ public actor FileIndex {
         return try await searchViaDirectFD(query: query, limit: limit, command: effectiveCommand)
     }
 
+    private func startBackgroundSeed(key: IndexKey) {
+        _ = startOrJoinSeed(key: key, forceNew: false)
+    }
+
+    private static let defaultHomeFuzzyExcludes = [
+        "Library/Caches",
+        "Library/Android",
+        "Library/Developer",
+        "Library/Containers",
+        "Library/Group Containers",
+        "Library/Logs",
+        "Library/WebKit",
+        ".git",
+        ".conda",
+        ".zsh_sessions",
+        ".npm",
+        ".Trash"
+    ]
+
+    private func effectiveFuzzyExcludes(for key: IndexKey) -> [String] {
+        guard !key.noIgnore && key.rootPath == IndexKey.normalizeRoot(NSHomeDirectory()) else {
+            return key.excludes
+        }
+        return key.excludes + Self.defaultHomeFuzzyExcludes
+    }
+
+    private func startOrJoinSeed(key: IndexKey, forceNew: Bool) -> Task<CachedSnapshot, Error> {
+        if !forceNew, let running = inFlightSeeds[key] {
+            return running
+        }
+        if forceNew, let running = inFlightSeeds[key] {
+            running.cancel()
+            inFlightSeeds.removeValue(forKey: key)
+        }
+
+        let localRunner = runner
+        let prefix = rootPrefix(for: key.rootPath)
+        let seedExcludes = effectiveFuzzyExcludes(for: key)
+        let seedTask = Task.detached(priority: .utility) { () throws -> CachedSnapshot in
+            let seedQuery = FDQuery(
+                pattern: "",
+                rootPath: key.rootPath,
+                mode: .regex,
+                includeHidden: key.includeHidden,
+                noIgnore: key.noIgnore,
+                noIgnoreVCS: key.noIgnoreVCS,
+                followLinks: key.followLinks,
+                excludes: seedExcludes
+            )
+            let started = CFAbsoluteTimeGetCurrent()
+            let result = try await localRunner.execute(query: seedQuery, forIndexSeeding: true)
+            try Task.checkCancellation()
+
+            var entries: [IndexedEntry] = []
+            entries.reserveCapacity(result.paths.count)
+            for path in result.paths {
+                entries.append(IndexedEntry(fullPath: path, rootPrefix: prefix))
+            }
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
+            let stats = IndexStats(
+                rootPath: key.rootPath,
+                entryCount: entries.count,
+                seedElapsedMs: elapsedMs,
+                lastUpdated: Date()
+            )
+            return CachedSnapshot(entries: entries, stats: stats, isDirty: false)
+        }
+
+        inFlightSeeds[key] = seedTask
+        Task { [weak self] in
+            do {
+                let snapshot = try await seedTask.value
+                await self?.storeSeedResult(key: key, snapshot: snapshot)
+            } catch {
+                await self?.clearInFlightSeed(key: key)
+            }
+        }
+        return seedTask
+    }
+
+    private func storeSeedResult(key: IndexKey, snapshot: CachedSnapshot) {
+        snapshots[key] = snapshot
+        inFlightSeeds.removeValue(forKey: key)
+        ensureWatcher(for: key.rootPath)
+    }
+
+    private func clearInFlightSeed(key: IndexKey) {
+        inFlightSeeds.removeValue(forKey: key)
+    }
+
     private func searchInMemoryFuzzy(
         query: FDQuery,
         limit: Int,
         command: String
     ) async throws -> SearchResponse {
         let key = query.indexKey
-        let stats = try await ensureIndexed(key: key)
-        guard let entries = snapshots[key]?.entries else {
-            return SearchResponse(
-                items: [],
-                totalMatchCount: 0,
-                indexedEntryCount: 0,
-                elapsedMs: 0,
-                usedInMemoryIndex: true,
-                effectiveCommand: command
-            )
-        }
-
-        let started = CFAbsoluteTimeGetCurrent()
-        let extSet = Set(query.normalizedExtensions)
         let tokens = FuzzyMatcher.tokenize(query.pattern)
 
+        // Stale-while-revalidate: if ANY cached snapshot exists, search it immediately in milliseconds!
+        if let existing = snapshots[key] {
+            if existing.isDirty {
+                let age = Date().timeIntervalSince(existing.stats.lastUpdated)
+                if existing.stats.entryCount < 50_000 || age >= 15.0 {
+                    startBackgroundSeed(key: key)
+                }
+            }
+            return try runFuzzyOverSnapshot(existing, query: query, tokens: tokens, limit: limit, command: command)
+        }
+
+        // Cold start (no snapshot yet) with a non-empty query: run fast uncontested live fd FIRST
+        // so the user sees results immediately, then warm the full background index afterward.
+        if !tokens.isEmpty {
+            let response = try await coldStartLiveFuzzyFallback(query: query, tokens: tokens, limit: limit, command: command)
+            startBackgroundSeed(key: key)
+            return response
+        }
+
+        let seedTask = startOrJoinSeed(key: key, forceNew: false)
+        let fresh = try await seedTask.value
+        return try runFuzzyOverSnapshot(fresh, query: query, tokens: tokens, limit: limit, command: command)
+    }
+
+    private func runFuzzyOverSnapshot(
+        _ snapshot: CachedSnapshot,
+        query: FDQuery,
+        tokens: [String],
+        limit: Int,
+        command: String
+    ) throws -> SearchResponse {
+        let started = CFAbsoluteTimeGetCurrent()
+        let extSet = Set(query.normalizedExtensions)
+
         if tokens.isEmpty {
-            let filtered = filterEmptyPattern(entries: entries, query: query, extSet: extSet, limit: limit)
+            let filtered = filterEmptyPattern(entries: snapshot.entries, query: query, extSet: extSet, limit: limit)
             let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
             return SearchResponse(
                 items: filtered.items,
                 totalMatchCount: filtered.total,
-                indexedEntryCount: stats.entryCount,
+                indexedEntryCount: snapshot.stats.entryCount,
                 elapsedMs: elapsedMs,
                 usedInMemoryIndex: true,
                 effectiveCommand: command
             )
         }
 
-        let ranked = try rankEntries(entries: entries, query: query, tokens: tokens, extSet: extSet, limit: limit)
+        let ranked = try rankEntries(entries: snapshot.entries, query: query, tokens: tokens, extSet: extSet, limit: limit)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
         return SearchResponse(
             items: ranked.items,
             totalMatchCount: ranked.total,
-            indexedEntryCount: stats.entryCount,
+            indexedEntryCount: snapshot.stats.entryCount,
             elapsedMs: elapsedMs,
             usedInMemoryIndex: true,
             effectiveCommand: command
         )
+    }
+
+    private func coldStartLiveFuzzyFallback(
+        query: FDQuery,
+        tokens: [String],
+        limit: Int,
+        command: String
+    ) async throws -> SearchResponse {
+        let started = CFAbsoluteTimeGetCurrent()
+        var liveQuery = query
+        liveQuery.mode = .regex
+        liveQuery.pattern = Self.buildSubsequenceRegex(from: tokens[0])
+        liveQuery.excludes = effectiveFuzzyExcludes(for: query.indexKey)
+        liveQuery.maxResults = 2_000
+
+        let result = try await runner.execute(query: liveQuery, forIndexSeeding: false)
+        try Task.checkCancellation()
+
+        let prefix = rootPrefix(for: query.rootPath)
+        let entries = result.paths.map { IndexedEntry(fullPath: $0, rootPrefix: prefix) }
+        let ranked = try rankEntries(entries: entries, query: query, tokens: tokens, extSet: Set(query.normalizedExtensions), limit: limit)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
+        return SearchResponse(
+            items: ranked.items,
+            totalMatchCount: ranked.total,
+            indexedEntryCount: entries.count,
+            elapsedMs: elapsedMs,
+            usedInMemoryIndex: false,
+            effectiveCommand: command
+        )
+    }
+
+    private static func buildSubsequenceRegex(from token: String) -> String {
+        let chars = Array(token.prefix(24))
+        return chars
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: ".*")
     }
 
     private func searchViaDirectFD(
@@ -359,9 +517,8 @@ public actor FileIndex {
         limit: Int
     ) throws -> (items: [SearchResultItem], total: Int) {
         let caseSensitive = FuzzyMatcher.isCaseSensitive(pattern: query.pattern, caseMode: query.caseMode)
-        let foldedTokenBytes: [[UInt8]] = tokens.map {
-            Array(FuzzyMatcher.normalize($0, caseSensitive: false).utf8)
-        }
+        let prefersDotFiles = query.pattern.hasPrefix(".")
+        let foldedTokenBytes: [[UInt8]] = tokens.map { FuzzyMatcher.fastFoldUTF8($0) }
 
         var scored: [(score: Int, index: Int)] = []
         scored.reserveCapacity(min(2048, entries.count))
@@ -375,7 +532,8 @@ public actor FileIndex {
                 query: query,
                 extSet: extSet,
                 foldedTokenBytes: foldedTokenBytes,
-                caseSensitive: caseSensitive
+                caseSensitive: caseSensitive,
+                prefersDotFiles: prefersDotFiles
             ) {
                 scored.append((score, i))
             }
@@ -399,19 +557,29 @@ public actor FileIndex {
         query: FDQuery,
         extSet: Set<String>,
         foldedTokenBytes: [[UInt8]],
-        caseSensitive: Bool
+        caseSensitive: Bool,
+        prefersDotFiles: Bool
     ) -> Int? {
         guard passesFastFilters(entry: entry, query: query, extSet: extSet) else { return nil }
-        guard let roughScore = fastScoreEntry(
+        guard var roughScore = fastScoreEntry(
             entry: entry,
             tokenBytes: foldedTokenBytes,
             fullPath: query.fullPath
         ) else {
             return nil
         }
+        if !prefersDotFiles && entry.isHiddenPath {
+            roughScore -= 65
+        }
+        if entry.isSystemOrCachePath {
+            roughScore -= 85
+        }
         guard caseSensitive else { return roughScore }
         let target = query.fullPath ? entry.relativePath : entry.name
-        return FuzzyMatcher.match(query: query.pattern, target: target, caseMode: .sensitive)?.score
+        guard let exact = FuzzyMatcher.match(query: query.pattern, target: target, caseMode: .sensitive) else {
+            return nil
+        }
+        return exact.score - (entry.isSystemOrCachePath ? 85 : 0)
     }
 
     private func fastScoreEntry(
@@ -437,7 +605,7 @@ public actor FileIndex {
                 }
             }
         }
-        return totalScore - (entry.depth * 2)
+        return totalScore - (entry.depth * 3)
     }
 
     private func buildDetailedResultItem(
