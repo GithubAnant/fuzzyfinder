@@ -288,14 +288,17 @@ struct BrowserWindowView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
-            TextField("Search \(viewModel.currentFolderName) (fd + fuzzy)", text: $viewModel.query.pattern)
+            TextField(
+                "Search \(viewModel.currentFolderName) (fd + fuzzy)",
+                text: Binding(
+                    get: { viewModel.query.pattern },
+                    set: { viewModel.updatePattern($0, debounceMs: 16) }
+                )
+            )
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .frame(width: 190)
                 .focused($isSearchFieldFocused)
-                .onChange(of: viewModel.query.pattern) { _, _ in
-                    viewModel.scheduleSearch()
-                }
                 .onSubmit {
                     viewModel.enterSelectedOrOpen()
                 }

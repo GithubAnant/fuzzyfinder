@@ -15,7 +15,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private let onOpenInBrowser: (String) -> Void
 
     public init(fileIndex: FileIndex, onOpenInBrowser: @escaping (String) -> Void) {
-        self.viewModel = SearchViewModel(fileIndex: fileIndex, alwaysRecursive: true)
+        self.viewModel = SearchViewModel(fileIndex: fileIndex, alwaysRecursive: false)
         self.onOpenInBrowser = onOpenInBrowser
         super.init()
     }
@@ -100,22 +100,35 @@ private struct QuickPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.secondary)
+                if viewModel.isSearching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 18, height: 18)
+                } else {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
 
-                TextField("FuzzyFinder — search files (fd + fuzzy)…", text: $viewModel.query.pattern)
+                TextField(
+                    "FuzzyFinder — type to search \(viewModel.currentFolderName) (fd + fuzzy)…",
+                    text: Binding(
+                        get: { viewModel.query.pattern },
+                        set: { viewModel.updatePattern($0, debounceMs: 15) }
+                    )
+                )
                     .textFieldStyle(.plain)
                     .font(.system(size: 18))
                     .focused($isFocused)
-                    .onChange(of: viewModel.query.pattern) { _, _ in
-                        viewModel.scheduleSearch(debounceMs: 12)
-                    }
                     .onSubmit {
                         openSelectedAndDismiss()
                     }
                     .onKeyPress(.escape) {
-                        onDismiss()
+                        if !viewModel.query.pattern.isEmpty {
+                            viewModel.updatePattern("", debounceMs: 0)
+                        } else {
+                            onDismiss()
+                        }
                         return .handled
                     }
                     .onKeyPress(.downArrow) {
@@ -134,6 +147,16 @@ private struct QuickPanelView: View {
                         return .ignored
                     }
 
+                if !viewModel.query.pattern.isEmpty {
+                    Button {
+                        viewModel.updatePattern("", debounceMs: 0)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Menu(viewModel.query.mode.rawValue) {
                     ForEach(SearchMode.allCases) { mode in
                         Button(mode.rawValue) {
@@ -150,48 +173,53 @@ private struct QuickPanelView: View {
 
             Divider()
 
-            ScrollViewReader { proxy in
-                List(viewModel.rows.prefix(80), selection: $viewModel.selectedID) { item in
-                    HStack(spacing: 10) {
-                        FileIconView(
-                            path: item.fullPath,
-                            isDirectory: item.isDirectory,
-                            isAppBundle: item.isAppBundle,
-                            size: 24
-                        )
-                        VStack(alignment: .leading, spacing: 1) {
-                            HighlightedText(
-                                text: item.name,
-                                matchedIndices: item.matchedNameIndices,
-                                font: .system(size: 13.5, weight: item.isDirectory ? .semibold : .regular)
+            if let err = viewModel.errorMessage {
+                ContentUnavailableView("Search Error", systemImage: "exclamationmark.triangle", description: Text(err))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    List(viewModel.rows.prefix(80), selection: $viewModel.selectedID) { item in
+                        HStack(spacing: 10) {
+                            FileIconView(
+                                path: item.fullPath,
+                                isDirectory: item.isDirectory,
+                                isAppBundle: item.isAppBundle,
+                                size: 24
                             )
-                            Text(item.parentRelativePath)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HighlightedText(
+                                    text: item.name,
+                                    matchedIndices: item.matchedNameIndices,
+                                    font: .system(size: 13.5, weight: item.isDirectory ? .semibold : .regular)
+                                )
+                                Text(item.parentRelativePath)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            if item.isDirectory && !item.isAppBundle {
+                                Text("Tab ⇥")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
-                        Spacer()
-                        if item.isDirectory && !item.isAppBundle {
-                            Text("Tab ⇥")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.tertiary)
+                        .padding(.vertical, 3)
+                        .tag(item.id)
+                        .draggable(item.url)
+                        .onTapGesture(count: 2) {
+                            viewModel.select(id: item.id)
+                            openSelectedAndDismiss()
+                        }
+                        .onTapGesture(count: 1) {
+                            viewModel.select(id: item.id)
                         }
                     }
-                    .padding(.vertical, 3)
-                    .tag(item.id)
-                    .draggable(item.url)
-                    .onTapGesture(count: 2) {
-                        viewModel.select(id: item.id)
-                        openSelectedAndDismiss()
+                    .listStyle(.plain)
+                    .onChange(of: viewModel.selectedID) { _, newValue in
+                        if let newValue { proxy.scrollTo(newValue) }
                     }
-                    .onTapGesture(count: 1) {
-                        viewModel.select(id: item.id)
-                    }
-                }
-                .listStyle(.plain)
-                .onChange(of: viewModel.selectedID) { _, newValue in
-                    if let newValue { proxy.scrollTo(newValue) }
                 }
             }
 

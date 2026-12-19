@@ -137,6 +137,7 @@ public final class SearchViewModel {
     private let runner: FDRunner
     private let alwaysRecursive: Bool
     private var searchTask: Task<Void, Never>?
+    private var searchGeneration: UInt64 = 0
     private var prewarmTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
@@ -170,11 +171,13 @@ public final class SearchViewModel {
             }
             await self.fileIndex.setInvalidationHandler { [weak self] invalidatedRoot in
                 Task { @MainActor in
-                    guard let self, self.query.rootPath == invalidatedRoot else { return }
-                    self.scheduleSearch(debounceMs: 140)
+                    guard let self, self.query.rootPath == invalidatedRoot, !self.isSearching else { return }
+                    self.scheduleSearch(debounceMs: 250)
                 }
             }
-            self.scheduleSearch(debounceMs: 0)
+            if self.searchGeneration == 0 {
+                self.scheduleSearch(debounceMs: 0)
+            }
         }
     }
 
@@ -292,8 +295,16 @@ public final class SearchViewModel {
         scheduleSearch(debounceMs: 0)
     }
 
+    public func updatePattern(_ newPattern: String, debounceMs: UInt64 = 16) {
+        guard query.pattern != newPattern else { return }
+        query.pattern = newPattern
+        scheduleSearch(debounceMs: debounceMs)
+    }
+
     public func scheduleSearch(debounceMs: UInt64 = 16) {
         searchTask?.cancel()
+        searchGeneration &+= 1
+        let gen = searchGeneration
         let snapshotQuery = query
         let recursive = isRecursiveSearchActive
         let currentSort = sortField
@@ -304,15 +315,16 @@ public final class SearchViewModel {
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, gen == searchGeneration else { return }
 
             if recursive {
-                await executeRecursiveSearch(for: snapshotQuery)
+                await executeRecursiveSearch(for: snapshotQuery, generation: gen)
             } else {
                 await executeDirectFolderBrowse(
                     for: snapshotQuery,
                     sortBy: currentSort,
-                    ascending: currentAsc
+                    ascending: currentAsc,
+                    generation: gen
                 )
             }
         }
@@ -543,7 +555,8 @@ public final class SearchViewModel {
     private func executeDirectFolderBrowse(
         for targetQuery: FDQuery,
         sortBy: FinderSortField,
-        ascending: Bool
+        ascending: Bool,
+        generation: UInt64
     ) async {
         isSearching = true
         errorMessage = nil
@@ -566,7 +579,7 @@ public final class SearchViewModel {
             }
         }.value
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, generation == searchGeneration else { return }
         isSearching = false
 
         switch result {
@@ -599,17 +612,17 @@ public final class SearchViewModel {
         }
     }
 
-    private func executeRecursiveSearch(for targetQuery: FDQuery) async {
+    private func executeRecursiveSearch(for targetQuery: FDQuery, generation: UInt64) async {
         isSearching = true
         errorMessage = nil
         do {
-            let response = try await fileIndex.search(query: targetQuery, limit: 300)
-            guard !Task.isCancelled else { return }
+            let response = try await fileIndex.search(query: targetQuery, limit: 150)
+            guard !Task.isCancelled, generation == searchGeneration else { return }
 
             let hydrated = await Task.detached(priority: .userInitiated) {
                 DirectoryListing.hydrate(searchItems: response.items)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == searchGeneration else { return }
 
             rows = hydrated
             totalMatchCount = response.totalMatchCount
@@ -625,10 +638,14 @@ public final class SearchViewModel {
                 select(id: rows.first?.id)
             }
         } catch is CancellationError {
-            isSearching = false
+            if generation == searchGeneration {
+                isSearching = false
+            }
         } catch {
-            isSearching = false
-            errorMessage = error.localizedDescription
+            if generation == searchGeneration {
+                isSearching = false
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
