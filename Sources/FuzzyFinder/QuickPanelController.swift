@@ -27,7 +27,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var hasInitializedRoot = false
 
     public init(fileIndex: FileIndex, onOpenInBrowser: @escaping (String) -> Void) {
-        self.viewModel = SearchViewModel(fileIndex: fileIndex, alwaysRecursive: false)
+        self.viewModel = SearchViewModel(
+            fileIndex: fileIndex,
+            alwaysRecursive: false,
+            includeApplications: true
+        )
         self.onOpenInBrowser = onOpenInBrowser
         super.init()
     }
@@ -270,7 +274,7 @@ private struct QuickPanelView: View {
             }
 
             TextField(
-                "Search inside \"\(viewModel.currentFolderName)\"…",
+                "Search apps & files in \"\(viewModel.currentFolderName)\"…",
                 text: Binding(
                     get: { viewModel.query.pattern },
                     set: { viewModel.updatePattern($0, debounceMs: 15) }
@@ -422,14 +426,21 @@ private struct QuickPanelView: View {
                     matchedIndices: item.matchedNameIndices,
                     font: .system(size: 13.5, weight: item.isDirectory ? .semibold : .regular)
                 )
-                Text(viewModel.isRecursiveSearchActive ? item.parentRelativePath : item.kindDescription)
+                Text(item.isAppBundle ? "Application" : (viewModel.isRecursiveSearchActive ? item.parentRelativePath : item.kindDescription))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             Spacer()
-            if item.isDirectory && !item.isAppBundle {
+            if item.isAppBundle {
+                Text("↩ Open App")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+            } else if item.isDirectory {
                 Text("↩ Enter Folder")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.tertiary)

@@ -155,8 +155,10 @@ public final class SearchViewModel {
     public var forwardStack: [String] = []
 
     public let fileIndex: FileIndex
+    private let appCatalog: AppCatalog
     private let runner: FDRunner
     private let alwaysRecursive: Bool
+    private let includeApplications: Bool
     private var searchTask: Task<Void, Never>?
     private var searchGeneration: UInt64 = 0
     private var prewarmTask: Task<Void, Never>?
@@ -166,14 +168,18 @@ public final class SearchViewModel {
     public init(
         rootPath: String? = nil,
         fileIndex: FileIndex? = nil,
+        appCatalog: AppCatalog = AppCatalog(),
         runner: FDRunner = FDRunner(),
-        alwaysRecursive: Bool = false
+        alwaysRecursive: Bool = false,
+        includeApplications: Bool = false
     ) {
         let settings = AppSettings.shared
         let initialRoot = rootPath ?? settings.defaultRootPath
         self.runner = runner
         self.fileIndex = fileIndex ?? FileIndex(runner: runner)
+        self.appCatalog = appCatalog
         self.alwaysRecursive = alwaysRecursive
+        self.includeApplications = includeApplications
         self.query = FDQuery(
             pattern: "",
             rootPath: initialRoot,
@@ -384,6 +390,7 @@ public final class SearchViewModel {
         isIndexing = true
         searchTask?.cancel()
         searchTask = Task {
+            _ = await appCatalog.refresh()
             do {
                 let stats = try await fileIndex.ensureIndexed(key: key, forceRefresh: true)
                 guard !Task.isCancelled else { return }
@@ -637,6 +644,27 @@ public final class SearchViewModel {
     private func executeRecursiveSearch(for targetQuery: FDQuery, generation: UInt64) async {
         isSearching = true
         errorMessage = nil
+
+        let shouldQueryApps = includeApplications
+            && !targetQuery.pattern.trimmingCharacters(in: .whitespaces).isEmpty
+            && targetQuery.normalizedExtensions.isEmpty
+            && targetQuery.fileTypes.isEmpty
+
+        let appMatches: [FinderRowItem] = shouldQueryApps
+            ? await appCatalog.search(query: targetQuery.pattern, caseMode: targetQuery.caseMode, limit: 8)
+            : []
+
+        guard !Task.isCancelled, generation == searchGeneration else { return }
+
+        // Surface matching macOS Applications immediately (< 1 ms) even if a cold folder search is still running.
+        if !appMatches.isEmpty {
+            rows = appMatches
+            totalMatchCount = appMatches.count
+            if selectedID == nil || !rows.contains(where: { $0.id == selectedID }) {
+                select(id: rows.first?.id)
+            }
+        }
+
         do {
             let response = try await fileIndex.search(query: targetQuery, limit: 150)
             guard !Task.isCancelled, generation == searchGeneration else { return }
@@ -646,8 +674,9 @@ public final class SearchViewModel {
             }.value
             guard !Task.isCancelled, generation == searchGeneration else { return }
 
-            rows = hydrated
-            totalMatchCount = response.totalMatchCount
+            let merged = Self.mergeApplications(appMatches, withFiles: hydrated)
+            rows = merged
+            totalMatchCount = response.totalMatchCount + appMatches.count
             indexedEntryCount = response.indexedEntryCount
             lastElapsedMs = response.elapsedMs
             usedInMemoryIndex = response.usedInMemoryIndex
@@ -666,9 +695,35 @@ public final class SearchViewModel {
         } catch {
             if generation == searchGeneration {
                 isSearching = false
-                errorMessage = error.localizedDescription
+                if appMatches.isEmpty {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
+    }
+
+    private static func mergeApplications(
+        _ apps: [FinderRowItem],
+        withFiles files: [FinderRowItem]
+    ) -> [FinderRowItem] {
+        guard !apps.isEmpty else { return files }
+        var seen = Set<String>()
+        var combined: [FinderRowItem] = []
+        combined.reserveCapacity(apps.count + files.count)
+
+        for app in apps where seen.insert(app.fullPath).inserted {
+            combined.append(app)
+        }
+        for file in files where seen.insert(file.fullPath).inserted {
+            combined.append(file)
+        }
+
+        combined.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.isAppBundle != rhs.isAppBundle { return lhs.isAppBundle }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        return combined
     }
 
     private func loadSelectionDetails() {
