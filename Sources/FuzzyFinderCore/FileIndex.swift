@@ -365,33 +365,19 @@ public actor FileIndex {
 
         var scored: [(score: Int, index: Int)] = []
         scored.reserveCapacity(min(2048, entries.count))
-        let maxD = query.maxDepth
-        let minD = query.minDepth
-        let hasExtFilter = !extSet.isEmpty
 
         for i in 0..<entries.count {
             if (i & 4095) == 0 {
                 try Task.checkCancellation()
             }
-            if let maxD, maxD > 0, entries[i].depth > maxD { continue }
-            if let minD, minD > 0, entries[i].depth < minD { continue }
-            if hasExtFilter && !extSet.contains(entries[i].extensionLower) { continue }
-
-            guard let roughScore = fastScoreEntry(
+            if let score = evaluateEntryScore(
                 entry: entries[i],
-                tokenBytes: foldedTokenBytes,
-                fullPath: query.fullPath
-            ) else {
-                continue
-            }
-            if caseSensitive {
-                let target = query.fullPath ? entries[i].relativePath : entries[i].name
-                guard let exact = FuzzyMatcher.match(query: query.pattern, target: target, caseMode: .sensitive) else {
-                    continue
-                }
-                scored.append((exact.score, i))
-            } else {
-                scored.append((roughScore, i))
+                query: query,
+                extSet: extSet,
+                foldedTokenBytes: foldedTokenBytes,
+                caseSensitive: caseSensitive
+            ) {
+                scored.append((score, i))
             }
         }
 
@@ -406,6 +392,26 @@ public actor FileIndex {
             buildDetailedResultItem(entry: entries[pair.index], roughScore: pair.score, query: query)
         }
         return (items, totalMatches)
+    }
+
+    private func evaluateEntryScore(
+        entry: borrowing IndexedEntry,
+        query: FDQuery,
+        extSet: Set<String>,
+        foldedTokenBytes: [[UInt8]],
+        caseSensitive: Bool
+    ) -> Int? {
+        guard passesFastFilters(entry: entry, query: query, extSet: extSet) else { return nil }
+        guard let roughScore = fastScoreEntry(
+            entry: entry,
+            tokenBytes: foldedTokenBytes,
+            fullPath: query.fullPath
+        ) else {
+            return nil
+        }
+        guard caseSensitive else { return roughScore }
+        let target = query.fullPath ? entry.relativePath : entry.name
+        return FuzzyMatcher.match(query: query.pattern, target: target, caseMode: .sensitive)?.score
     }
 
     private func fastScoreEntry(
@@ -459,7 +465,7 @@ public actor FileIndex {
     }
 
     private func passesFastFilters(
-        entry: IndexedEntry,
+        entry: borrowing IndexedEntry,
         query: FDQuery,
         extSet: Set<String>
     ) -> Bool {

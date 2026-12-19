@@ -60,25 +60,15 @@ public enum FuzzyMatcher {
                 var prevMatch = -2
                 var targetByte = nBase[0]
 
-                for hi in 0..<hCount {
-                    if hBase[hi] == targetByte {
-                        score += baseMatchScore
-                        if hi == prevMatch + 1 {
-                            score += consecutiveBonus
-                        }
-                        if hi == 0 {
-                            score += startOfStringBonus
-                        } else if isSeparatorByte(hBase[hi - 1]) {
-                            score += boundaryBonus
-                        }
-                        prevMatch = hi
-                        ni += 1
-                        if ni == nCount {
-                            let exactBonus = (hCount == nCount) ? exactMatchBonus : 0
-                            return score + exactBonus - (hCount - nCount)
-                        }
-                        targetByte = nBase[ni]
+                for hi in 0..<hCount where hBase[hi] == targetByte {
+                    score += baseMatchScore + bytePositionBonus(at: hi, prevMatch: prevMatch, base: hBase)
+                    prevMatch = hi
+                    ni += 1
+                    if ni == nCount {
+                        let exactBonus = (hCount == nCount) ? exactMatchBonus : 0
+                        return score + exactBonus - (hCount - nCount)
                     }
+                    targetByte = nBase[ni]
                 }
                 return nil
             }
@@ -199,6 +189,21 @@ public enum FuzzyMatcher {
         if isSeparatorChar(prev) { return boundaryBonus }
         if chars[index].isUppercase && prev.isLowercase { return camelCaseBonus }
         return 0
+    }
+
+    @inline(__always)
+    private static func bytePositionBonus(
+        at index: Int,
+        prevMatch: Int,
+        base: UnsafePointer<UInt8>
+    ) -> Int {
+        var bonus = (index == prevMatch + 1) ? consecutiveBonus : 0
+        if index == 0 {
+            bonus += startOfStringBonus
+        } else if isSeparatorByte(base[index - 1]) {
+            bonus += boundaryBonus
+        }
+        return bonus
     }
 
     @inline(__always)

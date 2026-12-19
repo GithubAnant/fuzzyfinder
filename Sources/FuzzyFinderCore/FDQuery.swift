@@ -218,12 +218,17 @@ public struct FDQuery: Sendable, Equatable, Hashable {
     }
 
     private func appendTraversalFlags(to args: inout [String], forIndexSeeding: Bool) {
-        if includeHidden { args.append("--hidden") }
-        if noIgnore { args.append("--no-ignore") }
-        if noIgnoreVCS && !noIgnore { args.append("--no-ignore-vcs") }
-        if followLinks { args.append("--follow") }
-        if !forIndexSeeding && oneFileSystem { args.append("--one-file-system") }
-        if !forIndexSeeding && prune { args.append("--prune") }
+        let flags: [(Bool, String)] = [
+            (includeHidden, "--hidden"),
+            (noIgnore, "--no-ignore"),
+            (noIgnoreVCS && !noIgnore, "--no-ignore-vcs"),
+            (followLinks, "--follow"),
+            (!forIndexSeeding && oneFileSystem, "--one-file-system"),
+            (!forIndexSeeding && prune, "--prune")
+        ]
+        for (enabled, flag) in flags where enabled {
+            args.append(flag)
+        }
         for pattern in normalizedExcludes {
             args.append(contentsOf: ["--exclude", pattern])
         }
