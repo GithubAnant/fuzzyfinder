@@ -13,6 +13,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         self?.openMainWindow(at: path)
     }
 
+    lazy var onboardingController = OnboardingWindowController(
+        onTryQuickSearch: { [weak self] in
+            self?.toggleQuickPanel()
+        },
+        onComplete: { [weak self] in
+            self?.openMainWindow()
+        }
+    )
+
     override init() {
         self.mainViewModel = SearchViewModel(fileIndex: sharedIndex)
         super.init()
@@ -31,6 +40,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             hideMainWindowsForBackgroundLogin()
         }
         applyLaunchArguments()
+        presentOnboardingIfNeeded()
     }
 
     /// Handles folders/files handed to FuzzyFinder via NSFileViewer ("Reveal in Finder") or Dock drops.
@@ -58,6 +68,25 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             window.makeKeyAndOrderFront(nil)
         } else {
             openMainWindowHandler?()
+        }
+    }
+
+    func showOnboarding(initialStep: OnboardingStep = .welcome) {
+        onboardingController.show(initialStep: initialStep)
+    }
+
+    private func presentOnboardingIfNeeded() {
+        let env = ProcessInfo.processInfo.environment
+        let shouldShow = OnboardingPolicy.shouldAutoPresent(
+            hasCompleted: AppSettings.shared.hasCompletedOnboarding,
+            isLoginLaunch: CommandLine.arguments.contains("--login-launch"),
+            openQuickPanelEnv: env["FUZZYFINDER_OPEN_QUICK_PANEL"] == "1",
+            forceShowEnv: env["FUZZYFINDER_SHOW_ONBOARDING"] == "1"
+        )
+        guard shouldShow else { return }
+        let initialStep = OnboardingPolicy.parseInitialStep(from: env["FUZZYFINDER_ONBOARDING_STEP"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.showOnboarding(initialStep: initialStep)
         }
     }
 
@@ -148,6 +177,10 @@ private struct MenuBarControlsView: View {
             .onChange(of: isDefaultViewer) { _, enabled in
                 _ = NSFileViewerManager.setAsDefaultFileViewer(enabled)
             }
+
+        Button("Welcome Guide…") {
+            coordinator.showOnboarding()
+        }
 
         SettingsLink {
             Text("Settings…")
@@ -309,6 +342,12 @@ struct FuzzyFinderApp: App {
 
             Button("Refresh Index") { coordinator.mainViewModel.refreshIndex() }
                 .keyboardShortcut("r", modifiers: .command)
+        }
+
+        CommandGroup(replacing: .help) {
+            Button("FuzzyFinder Welcome Guide…") {
+                coordinator.showOnboarding()
+            }
         }
     }
 }

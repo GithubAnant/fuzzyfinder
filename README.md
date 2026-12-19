@@ -8,13 +8,20 @@
   A native macOS <code>.dmg</code> Finder substitute powered by <a href="https://github.com/sharkdp/fd"><code>sharkdp/fd</code></a> and an <code>FSEvents</code>-backed sub-2ms fuzzy search engine.
 </p>
 
+<p align="center">
+  <a href="https://fuzzyfinder.vercel.app"><strong>Website</strong></a> ·
+  <a href="https://github.com/akshat2474/fuzzyfinder/releases/latest/download/FuzzyFinder.dmg"><strong>Download Latest DMG</strong></a> ·
+  <a href="https://github.com/akshat2474/fuzzyfinder/releases"><strong>Releases</strong></a> ·
+  <a href="https://github.com/GithubAnant/fuzzyfinder-website"><strong>Website Source</strong></a>
+</p>
+
 ---
 
 ## Demo
 
 ![FuzzyFinder Demo](docs/demo/fuzzyfinder-demo.webp)
 
-> **Full 1080p 30fps MP4:** [Watch / Download `fuzzyfinder-demo.mp4`](docs/demo/fuzzyfinder-demo.mp4) (also attached to [Release `v0.2.5`](https://github.com/akshat2474/fuzzyfinder/releases/tag/v0.2.5)).
+> **Full 1080p 30fps MP4:** [Watch / Download `fuzzyfinder-demo.mp4`](docs/demo/fuzzyfinder-demo.mp4) (also live at [fuzzyfinder.vercel.app](https://fuzzyfinder.vercel.app) and attached to [Releases](https://github.com/akshat2474/fuzzyfinder/releases)).
 
 ---
 
@@ -116,6 +123,33 @@ To sign with an Apple Developer ID certificate:
 ```bash
 CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./scripts/build_dmg.sh
 ```
+
+---
+
+## Contributors
+
+Thanks to everyone who has helped build and polish FuzzyFinder:
+
+<table>
+  <tr>
+    <td align="center" width="190">
+      <a href="https://github.com/akshat2474">
+        <img src="https://avatars.githubusercontent.com/u/172255823?v=4&s=96" width="64" height="64" alt="Akshat Singh" /><br />
+        <sub><b>Akshat Singh</b></sub>
+      </a><br />
+      <sub>Creator & Maintainer</sub>
+    </td>
+    <td align="center" width="190">
+      <a href="https://github.com/GithubAnant">
+        <img src="https://avatars.githubusercontent.com/u/89266869?v=4&s=96" width="64" height="64" alt="Anant Singhal" /><br />
+        <sub><b>Anant Singhal</b></sub>
+      </a><br />
+      <sub><a href="https://fuzzyfinder.vercel.app">Website</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/1">#1</a> · <a href="https://github.com/akshat2474/fuzzyfinder/pull/3">#3</a></sub>
+    </td>
+  </tr>
+</table>
+
+- **Website:** Designed and built by [@GithubAnant](https://github.com/GithubAnant) — live at **[fuzzyfinder.vercel.app](https://fuzzyfinder.vercel.app)** ([source repo](https://github.com/GithubAnant/fuzzyfinder-website)).
 
 ---
 

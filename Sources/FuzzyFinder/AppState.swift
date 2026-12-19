@@ -78,6 +78,10 @@ public final class AppSettings {
         }
     }
 
+    public var hasCompletedOnboarding: Bool {
+        didSet { defaults.set(hasCompletedOnboarding, forKey: OnboardingPolicy.completionDefaultsKey) }
+    }
+
     public var onHotKeyChanged: ((HotKeyPreset) -> Void)?
 
     private init() {
@@ -91,6 +95,7 @@ public final class AppSettings {
         self.defaultFullPath = defaults.bool(forKey: "defaultFullPath")
         self.pinnedPaths = defaults.stringArray(forKey: "pinnedPaths") ?? []
         self.launchAtLogin = LoginItemManager.isEnabled
+        self.hasCompletedOnboarding = defaults.bool(forKey: OnboardingPolicy.completionDefaultsKey)
     }
 
     /// Automatically enables Launch at Login the first time the `.app` bundle runs,

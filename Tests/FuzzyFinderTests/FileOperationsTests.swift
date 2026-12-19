@@ -180,4 +180,30 @@ struct FileOperationsTests {
         #expect(NSFileViewerManager.setAsDefaultFileViewer(false, preferenceKey: probeKey))
         #expect(NSFileViewerManager.currentFileViewer(preferenceKey: probeKey) == nil)
     }
+
+    @Test("OnboardingStep progression and OnboardingPolicy launch rules behave deterministically")
+    func onboardingStepAndLaunchPolicy() {
+        #expect(OnboardingStep.welcome.isFirst)
+        #expect(!OnboardingStep.welcome.isLast)
+        #expect(OnboardingStep.welcome.previous == .welcome)
+        #expect(OnboardingStep.welcome.next == .setup)
+        #expect(OnboardingStep.setup.next == .ready)
+        #expect(OnboardingStep.ready.isLast)
+        #expect(OnboardingStep.ready.next == .ready)
+        #expect(OnboardingStep.ready.previous == .setup)
+
+        // First interactive launch presents onboarding
+        #expect(OnboardingPolicy.shouldAutoPresent(hasCompleted: false, isLoginLaunch: false, openQuickPanelEnv: false, forceShowEnv: false))
+        // Completed, background login, or quick-panel launch suppresses auto-presentation
+        #expect(!OnboardingPolicy.shouldAutoPresent(hasCompleted: true, isLoginLaunch: false, openQuickPanelEnv: false, forceShowEnv: false))
+        #expect(!OnboardingPolicy.shouldAutoPresent(hasCompleted: false, isLoginLaunch: true, openQuickPanelEnv: false, forceShowEnv: false))
+        #expect(!OnboardingPolicy.shouldAutoPresent(hasCompleted: false, isLoginLaunch: false, openQuickPanelEnv: true, forceShowEnv: false))
+        // Explicit env override always presents
+        #expect(OnboardingPolicy.shouldAutoPresent(hasCompleted: true, isLoginLaunch: true, openQuickPanelEnv: true, forceShowEnv: true))
+
+        #expect(OnboardingPolicy.parseInitialStep(from: nil) == .welcome)
+        #expect(OnboardingPolicy.parseInitialStep(from: "1") == .setup)
+        #expect(OnboardingPolicy.parseInitialStep(from: "2") == .ready)
+        #expect(OnboardingPolicy.parseInitialStep(from: "99") == .welcome)
+    }
 }
