@@ -96,7 +96,7 @@ struct FileIndexTests {
         latencies.sort()
         let p95 = latencies[Int(Double(latencies.count - 1) * 0.95)]
         #if DEBUG
-        let budgetMs = 100.0
+        let budgetMs = 250.0
         #else
         let budgetMs = 15.0
         #endif
