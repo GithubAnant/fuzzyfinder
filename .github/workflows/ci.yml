@@ -1,0 +1,38 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install fd engine for bundling and parity tests
+        run: brew install fd
+
+      - name: Run Debug test suite (parity, fuzzy, FSEvents, file ops)
+        run: swift test
+
+      - name: Run Release test suite (-O performance budget)
+        run: swift test -c release
+
+      - name: Build and verify FuzzyFinder.dmg
+        env:
+          SKIP_GUI_LAUNCH: "1"
+        run: |
+          ./scripts/build_dmg.sh
+          ./scripts/verify_dmg.sh
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FuzzyFinder-dmg
+          path: |
+            dist/FuzzyFinder.dmg
+            dist/SHA256SUMS.txt

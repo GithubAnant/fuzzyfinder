@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>FuzzyFinder</string>
+    <key>CFBundleExecutable</key>
+    <string>FuzzyFinder</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.akshat2474.FuzzyFinder</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>FuzzyFinder</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Akshat Singh. Bundles sharkdp/fd (MIT / Apache-2.0).</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>FuzzyFinder needs access to your Desktop folder to search and manage files.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>FuzzyFinder needs access to your Documents folder to search and manage files.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>FuzzyFinder needs access to your Downloads folder to search and manage files.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>FuzzyFinder needs access to external drives to search and manage files.</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Folder</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>
