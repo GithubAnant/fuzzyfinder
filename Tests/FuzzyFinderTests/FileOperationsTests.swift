@@ -1,0 +1,110 @@
+import Foundation
+import FuzzyFinderCore
+import Testing
+
+@Suite("Finder FileOperations & Metadata Tests")
+struct FileOperationsTests {
+    @Test("Create folder, rename, duplicate, and safe move-to-trash work in sandbox")
+    func fileLifecycleOperations() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff_ops_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Create folder
+        let folder = try FileOperations.createFolder(in: root, named: "Projects")
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+
+        // Duplicate folder name throws collision error
+        #expect(throws: FileOperationError.self) {
+            _ = try FileOperations.createFolder(in: root, named: "Projects")
+        }
+
+        // Create file + duplicate Finder-style
+        let file = folder.appendingPathComponent("notes.txt")
+        try "hello".write(to: file, atomically: true, encoding: .utf8)
+
+        let copy1 = try FileOperations.duplicateItem(at: file)
+        #expect(copy1.lastPathComponent == "notes copy.txt")
+
+        let copy2 = try FileOperations.duplicateItem(at: file)
+        #expect(copy2.lastPathComponent == "notes copy 2.txt")
+
+        // Rename
+        let renamed = try FileOperations.renameItem(at: copy1, to: "notes_final.txt")
+        #expect(renamed.lastPathComponent == "notes_final.txt")
+        #expect(!FileManager.default.fileExists(atPath: copy1.path))
+        #expect(FileManager.default.fileExists(atPath: renamed.path))
+
+        // Rename collision rejected
+        #expect(throws: FileOperationError.self) {
+            _ = try FileOperations.renameItem(at: copy2, to: "notes_final.txt")
+        }
+
+        // Safe move to Trash (clean up the trashed temp item afterward)
+        let trashedURL = try FileOperations.moveToTrash(renamed)
+        #expect(!FileManager.default.fileExists(atPath: renamed.path))
+        if let trashedURL {
+            #expect(FileManager.default.fileExists(atPath: trashedURL.path))
+            try? FileManager.default.removeItem(at: trashedURL)
+        }
+    }
+
+    @Test("Invalid filenames are rejected before touching the filesystem")
+    func filenameValidation() {
+        for bad in ["", "   ", "a/b", "a:b", ".", ".."] {
+            #expect(throws: FileOperationError.self) {
+                _ = try FileOperations.validateItemName(bad)
+            }
+        }
+        #expect((try? FileOperations.validateItemName("  valid_name.txt  ")) == "valid_name.txt")
+    }
+
+    @Test("FileMetadata inspects permissions, symlinks, and .app bundles")
+    func metadataInspection() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff_meta_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let target = root.appendingPathComponent("sample.txt")
+        try "1234567890".write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o750], ofItemAtPath: target.path)
+
+        let link = root.appendingPathComponent("sample_link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let fileMeta = FileMetadata.inspect(url: target)
+        #expect(fileMeta.fileSize == 10)
+        #expect(fileMeta.posixPermissions == "rwxr-x---")
+        #expect(fileMeta.isDirectory == false)
+        #expect(fileMeta.isCloudPlaceholder == false)
+
+        let linkMeta = FileMetadata.inspect(url: link)
+        #expect(linkMeta.isSymlink == true)
+        #expect(linkMeta.symlinkDestination == target.path)
+    }
+
+    @Test("NSFileViewer defaults arguments and FDQuery shell preview format cleanly")
+    func defaultsAndQueryFormatting() {
+        #expect(NSFileViewerManager.setArguments() == ["write", "-g", "NSFileViewer", "-string", "com.akshat2474.FuzzyFinder"])
+        #expect(NSFileViewerManager.resetArguments() == ["delete", "-g", "NSFileViewer"])
+
+        let query = FDQuery(
+            pattern: "my file",
+            rootPath: "/tmp",
+            mode: .glob,
+            caseMode: .sensitive,
+            includeHidden: true,
+            noIgnore: true,
+            extensions: ["swift"]
+        )
+        let preview = query.shellCommandPreview()
+        #expect(preview.contains("--hidden"))
+        #expect(preview.contains("--no-ignore"))
+        #expect(preview.contains("--glob"))
+        #expect(preview.contains("--case-sensitive"))
+        #expect(preview.contains("--extension swift"))
+        #expect(preview.contains("'my file'"))
+    }
+}

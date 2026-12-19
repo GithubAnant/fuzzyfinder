@@ -365,22 +365,27 @@ public actor FileIndex {
 
         var scored: [(score: Int, index: Int)] = []
         scored.reserveCapacity(min(2048, entries.count))
+        let maxD = query.maxDepth
+        let minD = query.minDepth
+        let hasExtFilter = !extSet.isEmpty
 
         for i in 0..<entries.count {
             if (i & 4095) == 0 {
                 try Task.checkCancellation()
             }
-            let entry = entries[i]
-            guard passesFastFilters(entry: entry, query: query, extSet: extSet) else { continue }
+            if let maxD, maxD > 0, entries[i].depth > maxD { continue }
+            if let minD, minD > 0, entries[i].depth < minD { continue }
+            if hasExtFilter && !extSet.contains(entries[i].extensionLower) { continue }
+
             guard let roughScore = fastScoreEntry(
-                entry: entry,
+                entry: entries[i],
                 tokenBytes: foldedTokenBytes,
                 fullPath: query.fullPath
             ) else {
                 continue
             }
             if caseSensitive {
-                let target = query.fullPath ? entry.relativePath : entry.name
+                let target = query.fullPath ? entries[i].relativePath : entries[i].name
                 guard let exact = FuzzyMatcher.match(query: query.pattern, target: target, caseMode: .sensitive) else {
                     continue
                 }
@@ -404,7 +409,7 @@ public actor FileIndex {
     }
 
     private func fastScoreEntry(
-        entry: IndexedEntry,
+        entry: borrowing IndexedEntry,
         tokenBytes: [[UInt8]],
         fullPath: Bool
     ) -> Int? {

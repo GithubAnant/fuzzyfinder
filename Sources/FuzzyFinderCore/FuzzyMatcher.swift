@@ -47,34 +47,42 @@ public enum FuzzyMatcher {
     /// Fast-path ASCII/UTF-8 subsequence scorer for scanning 100k+ pre-lowercased entries.
     @inline(__always)
     public static func fastScoreUTF8(needle: [UInt8], haystack: [UInt8]) -> Int? {
-        guard !needle.isEmpty else { return 0 }
-        guard needle.count <= haystack.count else { return nil }
+        let nCount = needle.count
+        let hCount = haystack.count
+        guard nCount > 0 else { return 0 }
+        guard nCount <= hCount else { return nil }
 
-        var ni = 0
-        var score = 0
-        var prevMatch = -2
+        return needle.withUnsafeBufferPointer { nBuf in
+            haystack.withUnsafeBufferPointer { hBuf in
+                guard let nBase = nBuf.baseAddress, let hBase = hBuf.baseAddress else { return nil }
+                var ni = 0
+                var score = 0
+                var prevMatch = -2
+                var targetByte = nBase[0]
 
-        for hi in 0..<haystack.count {
-            if haystack[hi] == needle[ni] {
-                score += baseMatchScore
-                if hi == prevMatch + 1 {
-                    score += consecutiveBonus
+                for hi in 0..<hCount {
+                    if hBase[hi] == targetByte {
+                        score += baseMatchScore
+                        if hi == prevMatch + 1 {
+                            score += consecutiveBonus
+                        }
+                        if hi == 0 {
+                            score += startOfStringBonus
+                        } else if isSeparatorByte(hBase[hi - 1]) {
+                            score += boundaryBonus
+                        }
+                        prevMatch = hi
+                        ni += 1
+                        if ni == nCount {
+                            let exactBonus = (hCount == nCount) ? exactMatchBonus : 0
+                            return score + exactBonus - (hCount - nCount)
+                        }
+                        targetByte = nBase[ni]
+                    }
                 }
-                if hi == 0 {
-                    score += startOfStringBonus
-                } else if isSeparatorByte(haystack[hi - 1]) {
-                    score += boundaryBonus
-                }
-                prevMatch = hi
-                ni += 1
-                if ni == needle.count {
-                    let lengthPenalty = haystack.count - needle.count
-                    let exactBonus = (haystack.count == needle.count) ? exactMatchBonus : 0
-                    return score + exactBonus - lengthPenalty
-                }
+                return nil
             }
         }
-        return nil
     }
 
     /// Full scorer supporting multi-token queries, Unicode NFD/NFC normalization,
