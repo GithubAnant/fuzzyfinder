@@ -52,7 +52,7 @@ public final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLP
 /// Generates a crisp Quick Look thumbnail or safe UTF-8 text preview without triggering iCloud downloads.
 public struct FilePreviewContent: Sendable {
     public let textSnippet: String?
-    public let thumbnail: NSImage?
+    public let thumbnail: CGImage?
     public let isCloudPlaceholder: Bool
     public let isBinary: Bool
 
@@ -90,7 +90,7 @@ public struct FilePreviewContent: Sendable {
         return text
     }
 
-    private static func generateThumbnail(for url: URL, size: CGSize) async -> NSImage? {
+    private static func generateThumbnail(for url: URL, size: CGSize) async -> CGImage? {
         let scale = await MainActor.run { NSScreen.main?.backingScaleFactor ?? 2.0 }
         let request = QLThumbnailGenerator.Request(
             fileAt: url,
@@ -101,7 +101,7 @@ public struct FilePreviewContent: Sendable {
 
         return await withCheckedContinuation { continuation in
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
-                continuation.resume(returning: rep?.nsImage)
+                continuation.resume(returning: rep?.cgImage)
             }
         }
     }

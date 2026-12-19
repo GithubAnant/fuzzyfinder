@@ -784,7 +784,7 @@ private struct InspectorPaneView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 160, maxHeight: 240)
                 } else if let thumb = preview.thumbnail {
-                    Image(nsImage: thumb)
+                    Image(decorative: thumb, scale: 2.0)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 210)
