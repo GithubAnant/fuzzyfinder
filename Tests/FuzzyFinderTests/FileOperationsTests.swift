@@ -137,4 +137,19 @@ struct FileOperationsTests {
         #expect(plist["RunAtLoad"] as? Bool == true)
         #expect(plist["ProgramArguments"] as? [String] == [execPath, "--login-launch"])
     }
+
+    @Test("AppCatalog discovers installed macOS Applications and fuzzy-matches Terminal & Calculator")
+    func appCatalogDiscoveryAndSearch() async {
+        let catalog = AppCatalog()
+        let all = await catalog.refresh()
+        #expect(all.count >= 5, "Expected system macOS Applications to be discovered")
+
+        let termHits = await catalog.search(query: "term")
+        #expect(termHits.first?.name == "Terminal")
+        #expect(termHits.first?.isAppBundle == true)
+        #expect(termHits.first?.kindDescription == "Application")
+
+        let calcHits = await catalog.search(query: "calc")
+        #expect(calcHits.contains(where: { $0.name == "Calculator" }))
+    }
 }
