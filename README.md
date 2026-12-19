@@ -52,9 +52,10 @@
   - Bundles `fd` (`v10.5.2`) inside `FuzzyFinder.app/Contents/Helpers/fd` with zero Homebrew or external runtime dependencies.
   - Supports **Fuzzy** (default), **Regex**, **Glob** (`--glob`), **Fixed Strings** (`--fixed-strings`), and **Exact** (`--exact`) modes; smart-case / `-s` / `-i`; `-H` hidden; `-I` no-ignore; `-L` follow links; `-p` full path; `-t` (`f`/`d`/`l`/`x`/`e`); `-e` extensions; `-d` max depth; `-S` size; `--changed-within`; `-E` excludes; and a live equivalent `fd` CLI command bar with one-click copy.
   - Respects `.gitignore`, `.fdignore`, `.ignore`, and global ignore rules identically to `fd`, and keeps the in-memory index fresh via macOS `FSEvents`.
-- **Global Quick Search Panel (`⌃ Space`) & Menu Bar Icon:**
+- **Raycast-Style Background Mode & Quick Search Panel (`⌃ Space`):**
+  - Runs silently in the background by default (`LSUIElement`, with **Show in Dock** and **Show in Menu Bar** both off by default — toggle either anytime in Settings or from the Quick Panel's gear menu / `⌘,`).
   - Floating Spotlight-style `NSPanel` registered via Carbon `RegisterEventHotKey` (requires no Accessibility permission) — opens **only** the compact search rectangle without raising the main Finder window, sharing the warmed `fd` index.
-  - Runs in the macOS Menu Bar with FuzzyFinder's custom modified-Finder app icon showing live status, Quick Search, Finder Window, Quick Go folders, **Open Automatically at Login** (`SMAppService` + LaunchAgent fallback), `NSFileViewer` toggle, Settings, and Quit.
+  - Includes a built-in 3-step first-launch **Welcome Guide**, **Sparkle 2** EdDSA-signed auto-updates, optional Menu Bar icon, **Open Automatically at Login** (`SMAppService` + LaunchAgent fallback), and `NSFileViewer` toggle.
 
 ---
 

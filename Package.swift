@@ -16,6 +16,9 @@ let package = Package(
             targets: ["FuzzyFinder"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0")
+    ],
     targets: [
         .target(
             name: "FuzzyFinderCore",
@@ -26,7 +29,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "FuzzyFinder",
-            dependencies: ["FuzzyFinderCore"],
+            dependencies: [
+                "FuzzyFinderCore",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/FuzzyFinder",
             swiftSettings: [
                 .swiftLanguageMode(.v6)

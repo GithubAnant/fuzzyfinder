@@ -23,16 +23,31 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private let viewModel: SearchViewModel
     private let focusState = QuickPanelFocusState()
     private let onOpenInBrowser: (String) -> Void
+    private let onOpenSettings: () -> Void
+    private let onCheckForUpdates: () -> Void
+    private let onShowOnboarding: () -> Void
+    private let onQuit: () -> Void
     private var lastShownAt: CFAbsoluteTime = 0
     private var hasInitializedRoot = false
 
-    public init(fileIndex: FileIndex, onOpenInBrowser: @escaping (String) -> Void) {
+    public init(
+        fileIndex: FileIndex,
+        onOpenInBrowser: @escaping (String) -> Void,
+        onOpenSettings: @escaping () -> Void = {},
+        onCheckForUpdates: @escaping () -> Void = {},
+        onShowOnboarding: @escaping () -> Void = {},
+        onQuit: @escaping () -> Void = {}
+    ) {
         self.viewModel = SearchViewModel(
             fileIndex: fileIndex,
             alwaysRecursive: false,
             includeApplications: true
         )
         self.onOpenInBrowser = onOpenInBrowser
+        self.onOpenSettings = onOpenSettings
+        self.onCheckForUpdates = onCheckForUpdates
+        self.onShowOnboarding = onShowOnboarding
+        self.onQuit = onQuit
         super.init()
     }
 
@@ -114,6 +129,22 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             onOpenInBrowser: { [weak self] path in
                 self?.hide()
                 self?.onOpenInBrowser(path)
+            },
+            onOpenSettings: { [weak self] in
+                self?.hide()
+                self?.onOpenSettings()
+            },
+            onCheckForUpdates: { [weak self] in
+                self?.hide()
+                self?.onCheckForUpdates()
+            },
+            onShowOnboarding: { [weak self] in
+                self?.hide()
+                self?.onShowOnboarding()
+            },
+            onQuit: { [weak self] in
+                self?.hide()
+                self?.onQuit()
             }
         )
         let hostingView = NSHostingView(rootView: contentView)
@@ -147,6 +178,10 @@ private struct QuickPanelView: View {
     var focusState: QuickPanelFocusState
     let onDismiss: () -> Void
     let onOpenInBrowser: (String) -> Void
+    let onOpenSettings: () -> Void
+    let onCheckForUpdates: () -> Void
+    let onShowOnboarding: () -> Void
+    let onQuit: () -> Void
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -268,6 +303,22 @@ private struct QuickPanelView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Jump to Folder")
+
+            Menu {
+                Button("Settings… (⌘,)") { onOpenSettings() }
+                Button("Check for Updates…") { onCheckForUpdates() }
+                Button("Open Finder Window") { onOpenInBrowser(viewModel.query.rootPath) }
+                Button("Welcome Guide…") { onShowOnboarding() }
+                Divider()
+                Button("Quit FuzzyFinder") { onQuit() }
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("FuzzyFinder Settings & Actions (⌘,)")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -338,6 +389,11 @@ private struct QuickPanelView: View {
                     guard press.modifiers.contains(.command) else { return .ignored }
                     viewModel.goForward()
                     refocusSearch()
+                    return .handled
+                }
+                .onKeyPress(characters: CharacterSet(charactersIn: ",")) { press in
+                    guard press.modifiers.contains(.command) else { return .ignored }
+                    onOpenSettings()
                     return .handled
                 }
                 .onKeyPress(.delete) {

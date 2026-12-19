@@ -82,7 +82,21 @@ public final class AppSettings {
         didSet { defaults.set(hasCompletedOnboarding, forKey: OnboardingPolicy.completionDefaultsKey) }
     }
 
+    public var showInDock: Bool {
+        didSet {
+            defaults.set(showInDock, forKey: BackgroundPresencePolicy.showInDockKey)
+            onDockVisibilityChanged?(showInDock)
+        }
+    }
+
+    public var showInMenuBar: Bool {
+        didSet {
+            defaults.set(showInMenuBar, forKey: BackgroundPresencePolicy.showInMenuBarKey)
+        }
+    }
+
     public var onHotKeyChanged: ((HotKeyPreset) -> Void)?
+    public var onDockVisibilityChanged: ((Bool) -> Void)?
 
     private init() {
         let savedPreset = defaults.string(forKey: "hotKeyPreset").flatMap(HotKeyPreset.init(rawValue:))
@@ -96,6 +110,10 @@ public final class AppSettings {
         self.pinnedPaths = defaults.stringArray(forKey: "pinnedPaths") ?? []
         self.launchAtLogin = LoginItemManager.isEnabled
         self.hasCompletedOnboarding = defaults.bool(forKey: OnboardingPolicy.completionDefaultsKey)
+        self.showInDock = defaults.object(forKey: BackgroundPresencePolicy.showInDockKey) as? Bool
+            ?? BackgroundPresencePolicy.defaultShowInDock
+        self.showInMenuBar = defaults.object(forKey: BackgroundPresencePolicy.showInMenuBarKey) as? Bool
+            ?? BackgroundPresencePolicy.defaultShowInMenuBar
     }
 
     /// Automatically enables Launch at Login the first time the `.app` bundle runs,

@@ -7,11 +7,29 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     let sharedIndex = FileIndex()
     let mainViewModel: SearchViewModel
     let hotKeyManager = GlobalHotKeyManager()
+    let updater = AppUpdater()
     var openMainWindowHandler: (() -> Void)?
 
-    lazy var quickPanelController = QuickPanelController(fileIndex: sharedIndex) { [weak self] path in
-        self?.openMainWindow(at: path)
-    }
+    lazy var settingsWindowController = SettingsWindowController(updater: updater)
+
+    lazy var quickPanelController = QuickPanelController(
+        fileIndex: sharedIndex,
+        onOpenInBrowser: { [weak self] path in
+            self?.openMainWindow(at: path)
+        },
+        onOpenSettings: { [weak self] in
+            self?.openSettings()
+        },
+        onCheckForUpdates: { [weak self] in
+            self?.updater.checkForUpdates()
+        },
+        onShowOnboarding: { [weak self] in
+            self?.showOnboarding()
+        },
+        onQuit: {
+            NSApp.terminate(nil)
+        }
+    )
 
     lazy var onboardingController = OnboardingWindowController(
         onTryQuickSearch: { [weak self] in
@@ -28,19 +46,52 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
         let settings = AppSettings.shared
+        applyActivationPolicy(showInDock: settings.showInDock)
         settings.ensureDefaultLoginItemIfNeeded()
         registerHotKey(settings.hotKeyPreset)
         settings.onHotKeyChanged = { [weak self] preset in
             self?.registerHotKey(preset)
         }
+        settings.onDockVisibilityChanged = { [weak self] showInDock in
+            self?.applyActivationPolicy(showInDock: showInDock)
+        }
 
-        if CommandLine.arguments.contains("--login-launch") {
-            hideMainWindowsForBackgroundLogin()
+        let env = ProcessInfo.processInfo.environment
+        let launchAction = BackgroundPresencePolicy.launchAction(
+            isLoginLaunch: CommandLine.arguments.contains("--login-launch"),
+            hasCompletedOnboarding: settings.hasCompletedOnboarding,
+            showInDock: settings.showInDock,
+            openPathEnv: !(env["FUZZYFINDER_OPEN_PATH"] ?? "").isEmpty,
+            openQuickPanelEnv: env["FUZZYFINDER_OPEN_QUICK_PANEL"] == "1"
+        )
+        if launchAction != .showMainWindow {
+            hideMainWindowsForBackgroundLaunch()
         }
         applyLaunchArguments()
+        if launchAction == .showQuickPanel && env["FUZZYFINDER_OPEN_QUICK_PANEL"] != "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.quickPanelController.show(rootPath: nil)
+            }
+        }
         presentOnboardingIfNeeded()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let action = BackgroundPresencePolicy.reopenAction(
+            hasVisibleMainWindow: flag,
+            showInDock: AppSettings.shared.showInDock
+        )
+        switch action {
+        case .showQuickPanel:
+            quickPanelController.show()
+            return false
+        case .showMainWindow:
+            openMainWindow()
+            return true
+        case .staySilent:
+            return false
+        }
     }
 
     /// Handles folders/files handed to FuzzyFinder via NSFileViewer ("Reveal in Finder") or Dock drops.
@@ -71,8 +122,20 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
+    func openSettings() {
+        settingsWindowController.show()
+    }
+
     func showOnboarding(initialStep: OnboardingStep = .welcome) {
         onboardingController.show(initialStep: initialStep)
+    }
+
+    private func applyActivationPolicy(showInDock: Bool) {
+        let mode = BackgroundPresencePolicy.presenceMode(showInDock: showInDock)
+        let targetPolicy: NSApplication.ActivationPolicy = (mode == .regularDockApp) ? .regular : .accessory
+        if NSApp.activationPolicy() != targetPolicy {
+            NSApp.setActivationPolicy(targetPolicy)
+        }
     }
 
     private func presentOnboardingIfNeeded() {
@@ -96,7 +159,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func hideMainWindowsForBackgroundLogin() {
+    private func hideMainWindowsForBackgroundLaunch() {
         DispatchQueue.main.async {
             for window in NSApp.windows where !(window is NSPanel) {
                 window.orderOut(nil)
@@ -118,6 +181,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         if env["FUZZYFINDER_SHOW_INSPECTOR"] == "1" {
             mainViewModel.showInspector = true
+        }
+        if env["FUZZYFINDER_OPEN_SETTINGS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.openSettings()
+            }
         }
         if env["FUZZYFINDER_OPEN_QUICK_PANEL"] == "1" {
             let panelRoot = env["FUZZYFINDER_OPEN_PATH"]
@@ -182,13 +250,15 @@ private struct MenuBarControlsView: View {
             coordinator.showOnboarding()
         }
 
-        SettingsLink {
-            Text("Settings…")
+        Button("Check for Updates…") {
+            coordinator.updater.checkForUpdates()
+        }
+        .disabled(!coordinator.updater.canCheckForUpdates)
+
+        Button("Settings…") {
+            coordinator.openSettings()
         }
         .keyboardShortcut(",")
-        .simultaneousGesture(TapGesture().onEnded {
-            NSApp.activate(ignoringOtherApps: true)
-        })
 
         Divider()
 
@@ -207,6 +277,7 @@ private struct MenuBarControlsView: View {
 @main
 struct FuzzyFinderApp: App {
     @NSApplicationDelegateAdaptor(AppCoordinator.self) private var coordinator
+    @Bindable private var settings = AppSettings.shared
     private let menuBarIcon = MenuBarIconRenderer.makeMenuBarIcon()
 
     var body: some Scene {
@@ -218,11 +289,7 @@ struct FuzzyFinderApp: App {
             appCommands
         }
 
-        Settings {
-            SettingsView()
-        }
-
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $settings.showInMenuBar) {
             MenuBarControlsView(coordinator: coordinator)
         } label: {
             Image(nsImage: menuBarIcon)
@@ -231,6 +298,20 @@ struct FuzzyFinderApp: App {
 
     @CommandsBuilder
     private var appCommands: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                coordinator.updater.checkForUpdates()
+            }
+            .disabled(!coordinator.updater.canCheckForUpdates)
+        }
+
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                coordinator.openSettings()
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
+
         CommandGroup(after: .newItem) {
             Button("Quick Search Panel") {
                 coordinator.toggleQuickPanel()

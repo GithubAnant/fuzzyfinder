@@ -40,12 +40,29 @@ fi
 
 echo "==> Building ${APP_NAME} (Release)..."
 swift build -c release --package-path "${ROOT_DIR}" --scratch-path "${SCRATCH_DIR}"
-BIN_PATH="$(swift build -c release --package-path "${ROOT_DIR}" --scratch-path "${SCRATCH_DIR}" --show-bin-path)/${APP_NAME}"
+BIN_DIR="$(swift build -c release --package-path "${ROOT_DIR}" --scratch-path "${SCRATCH_DIR}" --show-bin-path)"
+BIN_PATH="${BIN_DIR}/${APP_NAME}"
 
 if [[ ! -x "${BIN_PATH}" ]]; then
     echo "Error: Built executable not found at ${BIN_PATH}" >&2
     exit 1
 fi
+
+SPARKLE_FRAMEWORK=""
+for CANDIDATE in \
+    "${BIN_DIR}/Sparkle.framework" \
+    "${SCRATCH_DIR}/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"; do
+    if [[ -d "${CANDIDATE}" ]]; then
+        SPARKLE_FRAMEWORK="${CANDIDATE}"
+        break
+    fi
+done
+
+if [[ -z "${SPARKLE_FRAMEWORK}" ]]; then
+    echo "Error: Sparkle.framework not found in ${BIN_DIR} or ${SCRATCH_DIR}/artifacts." >&2
+    exit 1
+fi
+echo "==> Bundling Sparkle.framework from: ${SPARKLE_FRAMEWORK}"
 
 echo "==> Generating AppIcon.icns..."
 mkdir -p "${STAGE_DIR}/AppIcon.iconset"
@@ -55,12 +72,18 @@ iconutil -c icns "${STAGE_DIR}/AppIcon.iconset" -o "${STAGE_DIR}/AppIcon.icns"
 echo "==> Assembling ${APP_NAME}.app bundle..."
 APP_BUNDLE="${STAGE_DIR}/${APP_NAME}.app"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" \
+         "${APP_BUNDLE}/Contents/Frameworks" \
          "${APP_BUNDLE}/Contents/Helpers" \
          "${APP_BUNDLE}/Contents/Resources"
 
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 cp "${FD_REAL}" "${APP_BUNDLE}/Contents/Helpers/fd"
+ditto "${SPARKLE_FRAMEWORK}" "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
 chmod 755 "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" "${APP_BUNDLE}/Contents/Helpers/fd"
+
+if ! otool -l "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" | grep -q '@executable_path/../Frameworks'; then
+    install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+fi
 
 cp "${ROOT_DIR}/Resources/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${STAGE_DIR}/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
@@ -75,6 +98,17 @@ if [[ "${CODESIGN_IDENTITY}" != "-" ]]; then
     SIGN_OPTS+=(--options runtime --timestamp)
 fi
 
+SPARKLE_DEST="${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
+for NESTED in \
+    "${SPARKLE_DEST}/Versions/B/XPCServices/Installer.xpc" \
+    "${SPARKLE_DEST}/Versions/B/XPCServices/Downloader.xpc" \
+    "${SPARKLE_DEST}/Versions/B/Autoupdate" \
+    "${SPARKLE_DEST}/Versions/B/Updater.app"; do
+    if [[ -e "${NESTED}" ]]; then
+        codesign "${SIGN_OPTS[@]}" "${NESTED}"
+    fi
+done
+codesign "${SIGN_OPTS[@]}" "${SPARKLE_DEST}"
 codesign "${SIGN_OPTS[@]}" "${APP_BUNDLE}/Contents/Helpers/fd"
 codesign "${SIGN_OPTS[@]}" "${APP_BUNDLE}"
 codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
@@ -92,7 +126,7 @@ cat > "${DMG_STAGE}/INSTALL.txt" <<'EOF'
 FuzzyFinder — Installation
 ==========================
 1. Drag FuzzyFinder.app into the Applications folder.
-2. Open FuzzyFinder from Applications (press Option+Space anytime for Quick Search).
+2. Open FuzzyFinder from Applications (press Control+Space anytime for Quick Search).
 
 Note on ad-hoc signed builds:
 If macOS Gatekeeper warns on first launch, right-click FuzzyFinder.app -> Open,

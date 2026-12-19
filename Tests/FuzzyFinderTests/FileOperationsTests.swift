@@ -206,4 +206,71 @@ struct FileOperationsTests {
         #expect(OnboardingPolicy.parseInitialStep(from: "2") == .ready)
         #expect(OnboardingPolicy.parseInitialStep(from: "99") == .welcome)
     }
+
+    @Test("BackgroundPresencePolicy defaults to Raycast-style background mode and routes launches cleanly")
+    func backgroundPresencePolicyDefaultsAndRouting() {
+        #expect(BackgroundPresencePolicy.defaultShowInDock == false)
+        #expect(BackgroundPresencePolicy.defaultShowInMenuBar == false)
+        #expect(BackgroundPresencePolicy.presenceMode(showInDock: false) == .backgroundOnly)
+        #expect(BackgroundPresencePolicy.presenceMode(showInDock: true) == .regularDockApp)
+
+        // Login launch stays silent
+        #expect(BackgroundPresencePolicy.launchAction(
+            isLoginLaunch: true,
+            hasCompletedOnboarding: true,
+            showInDock: false,
+            openPathEnv: false,
+            openQuickPanelEnv: false
+        ) == .staySilent)
+
+        // First interactive launch waits for onboarding without flashing main window
+        #expect(BackgroundPresencePolicy.launchAction(
+            isLoginLaunch: false,
+            hasCompletedOnboarding: false,
+            showInDock: false,
+            openPathEnv: false,
+            openQuickPanelEnv: false
+        ) == .staySilent)
+
+        // Normal background relaunch opens Quick Panel like Raycast
+        #expect(BackgroundPresencePolicy.launchAction(
+            isLoginLaunch: false,
+            hasCompletedOnboarding: true,
+            showInDock: false,
+            openPathEnv: false,
+            openQuickPanelEnv: false
+        ) == .showQuickPanel)
+
+        // Dock-enabled app opens Main Window
+        #expect(BackgroundPresencePolicy.launchAction(
+            isLoginLaunch: false,
+            hasCompletedOnboarding: true,
+            showInDock: true,
+            openPathEnv: false,
+            openQuickPanelEnv: false
+        ) == .showMainWindow)
+
+        // Reopen routing
+        #expect(BackgroundPresencePolicy.reopenAction(hasVisibleMainWindow: false, showInDock: false) == .showQuickPanel)
+        #expect(BackgroundPresencePolicy.reopenAction(hasVisibleMainWindow: true, showInDock: false) == .showMainWindow)
+        #expect(BackgroundPresencePolicy.reopenAction(hasVisibleMainWindow: false, showInDock: true) == .showMainWindow)
+    }
+
+    @Test("AppcastFormatter renders valid Sparkle 2 XML with EdDSA enclosure metadata")
+    func appcastXMLFormatting() {
+        let xml = AppcastFormatter.render(
+            shortVersion: "0.2.7",
+            buildVersion: "9",
+            dmgDownloadURL: "https://github.com/akshat2474/fuzzyfinder/releases/download/v0.2.7/FuzzyFinder.dmg",
+            edSignature: "abc123==",
+            fileLengthBytes: 4_200_000,
+            pubDateRFC2822: "Sat, 19 Dec 2026 09:00:00 +0000",
+            releaseNotesURL: "https://github.com/akshat2474/fuzzyfinder/releases/tag/v0.2.7"
+        )
+        #expect(xml.contains("xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\""))
+        #expect(xml.contains("<sparkle:version>9</sparkle:version>"))
+        #expect(xml.contains("<sparkle:shortVersionString>0.2.7</sparkle:shortVersionString>"))
+        #expect(xml.contains("sparkle:edSignature=\"abc123==\""))
+        #expect(xml.contains("length=\"4200000\""))
+    }
 }

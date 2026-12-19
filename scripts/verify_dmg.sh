@@ -31,16 +31,20 @@ cp -R "${MOUNT_DIR}/FuzzyFinder.app" "${CLEAN_INSTALL_DIR}/FuzzyFinder.app"
 APP="${CLEAN_INSTALL_DIR}/FuzzyFinder.app"
 MAIN_BIN="${APP}/Contents/MacOS/FuzzyFinder"
 FD_BIN="${APP}/Contents/Helpers/fd"
+SPARKLE_BIN="${APP}/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+
+test -f "${SPARKLE_BIN}"
 
 echo "==> 3. Checking architectures (lipo -info)..."
 lipo -info "${MAIN_BIN}"
 lipo -info "${FD_BIN}"
+lipo -info "${SPARKLE_BIN}"
 
 echo "==> 4. Verifying zero non-system dylib links (otool -L)..."
-for BIN in "${MAIN_BIN}" "${FD_BIN}"; do
+for BIN in "${MAIN_BIN}" "${FD_BIN}" "${SPARKLE_BIN}"; do
     echo "Checking ${BIN}:"
     otool -L "${BIN}"
-    BAD_LIBS="$(otool -L "${BIN}" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/)' || true)"
+    BAD_LIBS="$(otool -L "${BIN}" | grep '^[[:space:]]' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/)' || true)"
     if [[ -n "${BAD_LIBS}" ]]; then
         echo "ERROR: Non-system dylib dependency detected in ${BIN}: ${BAD_LIBS}" >&2
         exit 1
@@ -65,7 +69,7 @@ echo "Bundled fd probe search hit: ${PROBE_HIT}"
 
 if [[ "${SKIP_GUI_LAUNCH:-0}" != "1" ]]; then
     # Launch the GUI app briefly under stripped PATH to verify zero dyld/startup crashes
-    env -i PATH=/usr/bin:/bin HOME="${CLEAN_HOME}" USER="${USER:-nobody}" "${MAIN_BIN}" >/tmp/fuzzyfinder-launch-$$.log 2>&1 &
+    env -i PATH=/usr/bin:/bin HOME="${CLEAN_HOME}" USER="${USER:-nobody}" FUZZYFINDER_DISABLE_UPDATER=1 "${MAIN_BIN}" --login-launch >/tmp/fuzzyfinder-launch-$$.log 2>&1 &
     APP_PID=$!
     sleep 2
     if ! kill -0 "${APP_PID}" 2>/dev/null; then

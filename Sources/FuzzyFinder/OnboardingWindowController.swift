@@ -42,7 +42,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
         if let window { return window }
 
         let newWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 490),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -112,7 +112,7 @@ private struct OnboardingView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 14)
         }
-        .frame(width: 580, height: 490)
+        .frame(width: 580, height: 540)
         .background(.regularMaterial)
     }
 
@@ -209,15 +209,27 @@ private struct OnboardingView: View {
 
     private var setupStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pick how FuzzyFinder integrates with macOS. Every option is reversible anytime from the Menu Bar or Settings (⌘,).")
+            Text("By default, FuzzyFinder runs invisibly in the background like Raycast. Change any option anytime from the Quick Panel gear icon (⌘,).")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 0) {
                 settingToggleRow(
+                    title: "Show in Dock",
+                    subtitle: "Keep off to run silently in the background with no Dock icon.",
+                    isOn: $settings.showInDock
+                )
+                Divider().padding(.leading, 14)
+                settingToggleRow(
+                    title: "Show in Menu Bar",
+                    subtitle: "Optional menu bar status icon for quick actions.",
+                    isOn: $settings.showInMenuBar
+                )
+                Divider().padding(.leading, 14)
+                settingToggleRow(
                     title: "Open Automatically at Login",
-                    subtitle: "Keep the menu bar icon and Quick Search shortcut ready after restart.",
+                    subtitle: "Keep your Quick Search shortcut ready after restart.",
                     isOn: $settings.launchAtLogin
                 )
                 Divider().padding(.leading, 14)
