@@ -1,0 +1,22 @@
+# Build artifacts
+.build/
+.swiftpm/
+dist/
+build/
+*.dmg
+*.app/
+*.dSYM/
+DerivedData/
+
+# macOS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+
+# Xcode / IDE
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.vscode/
+.idea/
