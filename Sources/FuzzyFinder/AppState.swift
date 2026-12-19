@@ -185,8 +185,21 @@ public final class SearchViewModel {
     private var searchTask: Task<Void, Never>?
     private var searchGeneration: UInt64 = 0
     private var prewarmTask: Task<Void, Never>?
+    private var browseCache: [BrowseKey: BrowseSnapshot] = [:]
     private var previewTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+
+    private struct BrowseKey: Hashable {
+        let path: String
+        let includeHidden: Bool
+        let sort: FinderSortField
+        let ascending: Bool
+    }
+
+    private struct BrowseSnapshot {
+        let rows: [FinderRowItem]
+        let loadedAt: ContinuousClock.Instant
+    }
 
     public init(
         rootPath: String? = nil,
@@ -221,7 +234,9 @@ public final class SearchViewModel {
             }
             await self.fileIndex.setInvalidationHandler { [weak self] invalidatedRoot in
                 Task { @MainActor in
-                    guard let self, self.query.rootPath == invalidatedRoot, !self.isSearching else { return }
+                    guard let self else { return }
+                    self.discardBrowseSnapshots(for: invalidatedRoot)
+                    guard self.query.rootPath == invalidatedRoot, !self.isSearching else { return }
                     self.scheduleSearch(debounceMs: 250)
                 }
             }
@@ -353,6 +368,7 @@ public final class SearchViewModel {
 
     public func scheduleSearch(debounceMs: UInt64 = 16) {
         searchTask?.cancel()
+        prewarmTask?.cancel()
         searchGeneration &+= 1
         let gen = searchGeneration
         let snapshotQuery = query
@@ -437,7 +453,17 @@ public final class SearchViewModel {
             errorMessage = "Folder does not exist: \(normalized)"
             return
         }
-        if pushHistory && query.rootPath != normalized {
+        navigateToFolder(normalized, pushHistory: pushHistory, clearPattern: clearPattern)
+    }
+
+    func openSidebarFolder(_ path: String) {
+        // The background directory read reports missing folders and permission failures.
+        navigateToFolder(IndexKey.normalizeRoot(path), pushHistory: true, clearPattern: true)
+    }
+
+    private func navigateToFolder(_ normalized: String, pushHistory: Bool, clearPattern: Bool) {
+        let changedFolder = query.rootPath != normalized
+        if pushHistory && changedFolder {
             backStack.append(query.rootPath)
             forwardStack.removeAll()
         }
@@ -445,7 +471,20 @@ public final class SearchViewModel {
         if clearPattern {
             query.pattern = ""
         }
-        selectedID = nil
+        if selectedID != nil {
+            select(id: nil)
+        }
+        if changedFolder {
+            let key = BrowseKey(path: normalized, includeHidden: query.includeHidden, sort: sortField, ascending: sortAscending)
+            let cached = isRecursiveSearchActive ? nil : browseCache[key]
+            let recent = cached.flatMap { $0.loadedAt.duration(to: .now) < .seconds(10) ? $0.rows : nil }
+            rows = recent ?? []
+            reloadColumnPanes()
+            totalMatchCount = rows.count
+            availableDiskSpace = ""
+            errorMessage = nil
+            isSearching = true
+        }
         scheduleSearch(debounceMs: 0)
     }
 
@@ -597,10 +636,15 @@ public final class SearchViewModel {
 
     private func invalidateAndRefresh() {
         let root = query.rootPath
+        discardBrowseSnapshots(for: root)
         Task {
             await fileIndex.invalidate(rootPath: root)
             scheduleSearch(debounceMs: 0)
         }
+    }
+
+    private func discardBrowseSnapshots(for path: String) {
+        browseCache = browseCache.filter { $0.key.path != path }
     }
 
     private func executeDirectFolderBrowse(
@@ -615,30 +659,43 @@ public final class SearchViewModel {
         let includeHidden = targetQuery.includeHidden
 
         let started = CFAbsoluteTimeGetCurrent()
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<([FinderRowItem], String), Error> in
-            do {
-                let items = try DirectoryListing.listDirectChildren(
-                    of: rootPath,
-                    includeHidden: includeHidden,
-                    sortBy: sortBy,
-                    ascending: ascending
-                )
-                let space = DirectoryListing.availableDiskSpaceText(for: rootPath) ?? ""
-                return .success((items, space))
-            } catch {
-                return .failure(error)
-            }
-        }.value
+        let listingTask = Task.detached(priority: .userInitiated) {
+            try DirectoryListing.listDirectChildren(
+                of: rootPath,
+                includeHidden: includeHidden,
+                sortBy: sortBy,
+                ascending: ascending
+            )
+        }
+        let result = await withTaskCancellationHandler {
+            await listingTask.result
+        } onCancel: {
+            listingTask.cancel()
+        }
 
         guard !Task.isCancelled, generation == searchGeneration else { return }
         isSearching = false
 
         switch result {
-        case .success(let (listed, diskText)):
-            rows = listed
-            columnPanes = [ColumnPane(directoryPath: rootPath, items: listed)]
+        case .success(let listed):
+            let key = BrowseKey(path: rootPath, includeHidden: includeHidden, sort: sortBy, ascending: ascending)
+            if listed.count <= 2_000 {
+                if browseCache.count >= 8, browseCache[key] == nil,
+                   let oldest = browseCache.min(by: { $0.value.loadedAt < $1.value.loadedAt })?.key {
+                    browseCache.removeValue(forKey: oldest)
+                }
+                browseCache[key] = BrowseSnapshot(rows: listed, loadedAt: .now)
+            } else {
+                browseCache.removeValue(forKey: key)
+            }
+            let displayed = sortBy == sortField && ascending == sortAscending
+                ? listed
+                : DirectoryListing.sort(listed, by: sortField, ascending: sortAscending)
+            if rows != displayed {
+                rows = displayed
+                reloadColumnPanes()
+            }
             totalMatchCount = listed.count
-            availableDiskSpace = diskText
             lastElapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
             usedInMemoryIndex = false
             if let selectedID, rows.contains(where: { $0.id == selectedID }) {
@@ -647,7 +704,14 @@ public final class SearchViewModel {
                 select(id: nil)
             }
             prewarmIndexInBackground(for: targetQuery.indexKey)
+
+            let space = await Task.detached(priority: .utility) {
+                DirectoryListing.availableDiskSpaceText(for: rootPath) ?? ""
+            }.value
+            guard !Task.isCancelled, generation == searchGeneration else { return }
+            availableDiskSpace = space
         case .failure(let error):
+            discardBrowseSnapshots(for: rootPath)
             errorMessage = error.localizedDescription
         }
     }
@@ -656,7 +720,13 @@ public final class SearchViewModel {
         guard FileIndex.shouldAllowInMemoryIndex(for: key.rootPath) else { return }
         prewarmTask?.cancel()
         prewarmTask = Task.detached(priority: .utility) { [fileIndex] in
+            do {
+                try await Task.sleep(for: .milliseconds(450))
+            } catch {
+                return
+            }
             guard let stats = try? await fileIndex.ensureIndexed(key: key) else { return }
+            guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.query.indexKey == key else { return }
                 self.indexedEntryCount = stats.entryCount

@@ -99,6 +99,7 @@ public enum DirectoryListing {
         sortBy: FinderSortField = .name,
         ascending: Bool = true
     ) throws -> [FinderRowItem] {
+        try Task.checkCancellation()
         let dirURL = URL(fileURLWithPath: IndexKey.normalizeRoot(rootPath), isDirectory: true)
         let options: FileManager.DirectoryEnumerationOptions = includeHidden ? [] : [.skipsHiddenFiles]
         let urls = try FileManager.default.contentsOfDirectory(
@@ -107,7 +108,10 @@ public enum DirectoryListing {
             options: options
         )
 
-        let rows = urls.map { makeRow(from: $0, relativePath: $0.lastPathComponent) }
+        let rows = try urls.map { url in
+            try Task.checkCancellation()
+            return makeRow(from: url, relativePath: url.lastPathComponent)
+        }
         return sort(rows, by: sortBy, ascending: ascending)
     }
 

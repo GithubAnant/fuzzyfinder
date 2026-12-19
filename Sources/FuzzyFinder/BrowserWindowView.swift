@@ -158,7 +158,7 @@ struct BrowserWindowView: View {
     private func sidebarRow(_ loc: SidebarLocation, removable: Bool) -> some View {
         let active = viewModel.query.rootPath == loc.path
         return Button {
-            viewModel.navigateTo(path: loc.path)
+            viewModel.openSidebarFolder(loc.path)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: loc.symbol)
@@ -178,7 +178,7 @@ struct BrowserWindowView: View {
             active ? Color.accentColor.opacity(0.18) : Color.clear
         )
         .contextMenu {
-            Button("Open Folder") { viewModel.navigateTo(path: loc.path) }
+            Button("Open Folder") { viewModel.openSidebarFolder(loc.path) }
             Button("Reveal in Finder") { FileOperations.revealInFinder([URL(fileURLWithPath: loc.path)]) }
             if removable {
                 Divider()
