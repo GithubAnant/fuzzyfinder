@@ -15,8 +15,8 @@ private final class QuickPanelFocusState {
 }
 
 /// Manages the Spotlight-style floating launcher panel toggled by the global hotkey (default ⌃ Space).
-/// Deliberately does NOT activate the main application so ONLY the small floating rectangle appears
-/// over the user's current Space/app without popping up the main Finder window.
+/// Stays completely standalone (never raises the main Finder window), supports in-panel folder browsing
+/// with Back/Forward/Up navigation and clickable breadcrumbs, and remembers its current directory across toggles.
 @MainActor
 public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var panel: FloatingSearchPanel?
@@ -24,6 +24,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private let focusState = QuickPanelFocusState()
     private let onOpenInBrowser: (String) -> Void
     private var lastShownAt: CFAbsoluteTime = 0
+    private var hasInitializedRoot = false
 
     public init(fileIndex: FileIndex, onOpenInBrowser: @escaping (String) -> Void) {
         self.viewModel = SearchViewModel(fileIndex: fileIndex, alwaysRecursive: false)
@@ -31,11 +32,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    public func toggle(rootPath: String? = nil) {
+    public func toggle(initialFallbackRoot: String? = nil) {
         if let panel, panel.isVisible {
             hide()
         } else {
-            show(rootPath: rootPath)
+            show(rootPath: hasInitializedRoot ? nil : initialFallbackRoot)
         }
     }
 
@@ -46,6 +47,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
         if let rootPath {
             viewModel.navigateTo(path: rootPath, pushHistory: false, clearPattern: initialQuery == nil)
+            hasInitializedRoot = true
+        } else if !hasInitializedRoot {
+            hasInitializedRoot = true
         }
         if let initialQuery {
             viewModel.query.pattern = initialQuery
@@ -82,7 +86,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         if let panel { return panel }
 
         let newPanel = FloatingSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 480),
             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -120,7 +124,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             ?? NSScreen.screens.first
         guard let frame = activeScreen?.visibleFrame else { return }
         let x = frame.midX - panel.frame.width / 2
-        let y = frame.maxY - panel.frame.height - (frame.height * 0.16)
+        let y = frame.maxY - panel.frame.height - (frame.height * 0.14)
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }
@@ -134,175 +138,20 @@ private struct QuickPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if viewModel.isSearching {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 18, height: 18)
-                } else {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-
-                TextField(
-                    "FuzzyFinder — search \(viewModel.currentFolderName) (fd + fuzzy)…",
-                    text: Binding(
-                        get: { viewModel.query.pattern },
-                        set: { viewModel.updatePattern($0, debounceMs: 15) }
-                    )
-                )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 18))
-                    .focused($isFocused)
-                    .onSubmit {
-                        openSelectedAndDismiss()
-                    }
-                    .onKeyPress(.escape) {
-                        if !viewModel.query.pattern.isEmpty {
-                            viewModel.updatePattern("", debounceMs: 0)
-                        } else {
-                            onDismiss()
-                        }
-                        return .handled
-                    }
-                    .onKeyPress(.downArrow) {
-                        viewModel.moveSelection(delta: 1)
-                        return .handled
-                    }
-                    .onKeyPress(.upArrow) {
-                        viewModel.moveSelection(delta: -1)
-                        return .handled
-                    }
-                    .onKeyPress(.tab) {
-                        if let item = viewModel.selectedItem, item.isDirectory && !item.isAppBundle {
-                            viewModel.navigateTo(path: item.fullPath)
-                            return .handled
-                        }
-                        return .ignored
-                    }
-
-                if !viewModel.query.pattern.isEmpty {
-                    Button {
-                        viewModel.updatePattern("", debounceMs: 0)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Menu(viewModel.query.mode.rawValue) {
-                    ForEach(SearchMode.allCases) { mode in
-                        Button(mode.rawValue) {
-                            viewModel.query.mode = mode
-                            viewModel.scheduleSearch(debounceMs: 0)
-                        }
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-
+            directoryHeaderBar
             Divider()
-
-            if let err = viewModel.errorMessage {
-                ContentUnavailableView("Search Error", systemImage: "exclamationmark.triangle", description: Text(err))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    List(viewModel.rows.prefix(80), selection: $viewModel.selectedID) { item in
-                        HStack(spacing: 10) {
-                            FileIconView(
-                                path: item.fullPath,
-                                isDirectory: item.isDirectory,
-                                isAppBundle: item.isAppBundle,
-                                size: 24
-                            )
-                            VStack(alignment: .leading, spacing: 1) {
-                                HighlightedText(
-                                    text: item.name,
-                                    matchedIndices: item.matchedNameIndices,
-                                    font: .system(size: 13.5, weight: item.isDirectory ? .semibold : .regular)
-                                )
-                                Text(item.parentRelativePath)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            Spacer()
-                            if item.isDirectory && !item.isAppBundle {
-                                Text("Tab ⇥")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                        .tag(item.id)
-                        .draggable(item.url)
-                        .onTapGesture(count: 2) {
-                            viewModel.select(id: item.id)
-                            openSelectedAndDismiss()
-                        }
-                        .onTapGesture(count: 1) {
-                            viewModel.select(id: item.id)
-                        }
-                    }
-                    .listStyle(.plain)
-                    .onChange(of: viewModel.selectedID) { _, newValue in
-                        if let newValue { proxy.scrollTo(newValue) }
-                    }
-                }
-            }
-
+            searchBar
             Divider()
-
-            HStack(spacing: 12) {
-                Text(viewModel.currentFolderName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                Text(String(format: "%d matches · %.1f ms", viewModel.totalMatchCount, viewModel.lastElapsedMs))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-
-                Spacer()
-
-                Button("Open Window") {
-                    if let item = viewModel.selectedItem {
-                        let target = item.isDirectory && !item.isAppBundle
-                            ? item.fullPath
-                            : item.url.deletingLastPathComponent().path
-                        onOpenInBrowser(target)
-                    } else {
-                        onOpenInBrowser(viewModel.query.rootPath)
-                    }
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
-
-                Button("Quick Look") {
-                    viewModel.quickLookSelected()
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
-
-                Text("↩ Open · Esc Close")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            resultsBody
+            Divider()
+            footerBar
         }
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                .stroke(Color.primary.opacity(0.16), lineWidth: 1)
         )
-        .frame(width: 680, height: 440)
+        .frame(width: 700, height: 480)
         .onAppear {
             isFocused = true
         }
@@ -311,13 +160,363 @@ private struct QuickPanelView: View {
         }
     }
 
-    private func openSelectedAndDismiss() {
+    private var directoryHeaderBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                Button {
+                    viewModel.goBack()
+                    refocusSearch()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!viewModel.canGoBack)
+                .help("Go Back (⌘[)")
+
+                Button {
+                    viewModel.goForward()
+                    refocusSearch()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!viewModel.canGoForward)
+                .help("Go Forward (⌘])")
+
+                Button {
+                    viewModel.goUp()
+                    refocusSearch()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!viewModel.canGoUp)
+                .help("Parent Folder (⌘↑)")
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    let crumbs = viewModel.breadcrumbComponents
+                    ForEach(Array(crumbs.enumerated()), id: \.offset) { idx, crumb in
+                        let isCurrent = idx == crumbs.count - 1
+                        if idx > 0 {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Button {
+                            viewModel.navigateTo(path: crumb.path)
+                            refocusSearch()
+                        } label: {
+                            HStack(spacing: 4) {
+                                FileIconView(path: crumb.path, isDirectory: true, isAppBundle: false, size: 13)
+                                Text(crumb.name)
+                                    .font(.system(size: 11.5, weight: isCurrent ? .semibold : .regular))
+                                    .foregroundStyle(isCurrent ? Color.white : Color.secondary)
+                            }
+                            .padding(.horizontal, isCurrent ? 7 : 4)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                isCurrent ? Color.accentColor : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Menu {
+                Button("Home") { jumpTo(NSHomeDirectory()) }
+                Button("Desktop") { jumpTo("\(NSHomeDirectory())/Desktop") }
+                Button("Documents") { jumpTo("\(NSHomeDirectory())/Documents") }
+                Button("Downloads") { jumpTo("\(NSHomeDirectory())/Downloads") }
+                Button("Applications") { jumpTo("/Applications") }
+                Divider()
+                Button("Macintosh HD") { jumpTo("/") }
+            } label: {
+                Image(systemName: "folder.badge.gearshape")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Jump to Folder")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04))
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            if viewModel.isSearching {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            TextField(
+                "Search inside \"\(viewModel.currentFolderName)\"…",
+                text: Binding(
+                    get: { viewModel.query.pattern },
+                    set: { viewModel.updatePattern($0, debounceMs: 15) }
+                )
+            )
+                .textFieldStyle(.plain)
+                .font(.system(size: 17))
+                .focused($isFocused)
+                .onSubmit {
+                    activateSelectedItem()
+                }
+                .onKeyPress(.escape) {
+                    if !viewModel.query.pattern.isEmpty {
+                        viewModel.updatePattern("", debounceMs: 0)
+                    } else {
+                        onDismiss()
+                    }
+                    return .handled
+                }
+                .onKeyPress(.downArrow) {
+                    viewModel.moveSelection(delta: 1)
+                    return .handled
+                }
+                .onKeyPress(keys: [.upArrow]) { press in
+                    if press.modifiers.contains(.command) && viewModel.canGoUp {
+                        viewModel.goUp()
+                        refocusSearch()
+                    } else {
+                        viewModel.moveSelection(delta: -1)
+                    }
+                    return .handled
+                }
+                .onKeyPress(.tab) {
+                    if let item = viewModel.selectedItem, item.isDirectory && !item.isAppBundle {
+                        viewModel.navigateTo(path: item.fullPath)
+                        refocusSearch()
+                        return .handled
+                    }
+                    return .ignored
+                }
+                .onKeyPress(characters: CharacterSet(charactersIn: "[")) { press in
+                    guard press.modifiers.contains(.command) else { return .ignored }
+                    viewModel.goBack()
+                    refocusSearch()
+                    return .handled
+                }
+                .onKeyPress(characters: CharacterSet(charactersIn: "]")) { press in
+                    guard press.modifiers.contains(.command) else { return .ignored }
+                    viewModel.goForward()
+                    refocusSearch()
+                    return .handled
+                }
+                .onKeyPress(.delete) {
+                    if viewModel.query.pattern.isEmpty && viewModel.canGoUp {
+                        viewModel.goUp()
+                        refocusSearch()
+                        return .handled
+                    }
+                    return .ignored
+                }
+
+            if !viewModel.query.pattern.isEmpty {
+                Button {
+                    viewModel.updatePattern("", debounceMs: 0)
+                    refocusSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(scopeBadgeText)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(viewModel.isRecursiveSearchActive ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    viewModel.isRecursiveSearchActive
+                        ? Color.accentColor.opacity(0.16)
+                        : Color.secondary.opacity(0.12),
+                    in: Capsule()
+                )
+
+            Menu(viewModel.query.mode.rawValue) {
+                ForEach(SearchMode.allCases) { mode in
+                    Button(mode.rawValue) {
+                        viewModel.query.mode = mode
+                        viewModel.scheduleSearch(debounceMs: 0)
+                    }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private var resultsBody: some View {
+        if let err = viewModel.errorMessage {
+            ContentUnavailableView("Search Error", systemImage: "exclamationmark.triangle", description: Text(err))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if viewModel.rows.isEmpty && !viewModel.isSearching {
+            ContentUnavailableView(
+                viewModel.isRecursiveSearchActive ? "No Matches in \"\(viewModel.currentFolderName)\"" : "Empty Folder",
+                systemImage: viewModel.isRecursiveSearchActive ? "doc.text.magnifyingglass" : "folder",
+                description: Text(
+                    viewModel.isRecursiveSearchActive
+                        ? "Try another query or click a parent folder in the bar above."
+                        : "Press ⌫ or click ↑ to go back to the parent folder."
+                )
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                List(viewModel.rows.prefix(80), selection: $viewModel.selectedID) { item in
+                    quickResultRow(item)
+                        .tag(item.id)
+                        .draggable(item.url)
+                        .onTapGesture(count: 2) {
+                            viewModel.select(id: item.id)
+                            activateSelectedItem()
+                        }
+                        .onTapGesture(count: 1) {
+                            viewModel.select(id: item.id)
+                        }
+                }
+                .listStyle(.plain)
+                .onChange(of: viewModel.selectedID) { _, newValue in
+                    if let newValue { proxy.scrollTo(newValue) }
+                }
+            }
+        }
+    }
+
+    private func quickResultRow(_ item: FinderRowItem) -> some View {
+        HStack(spacing: 10) {
+            FileIconView(
+                path: item.fullPath,
+                isDirectory: item.isDirectory,
+                isAppBundle: item.isAppBundle,
+                size: 24
+            )
+            VStack(alignment: .leading, spacing: 1) {
+                HighlightedText(
+                    text: item.name,
+                    matchedIndices: item.matchedNameIndices,
+                    font: .system(size: 13.5, weight: item.isDirectory ? .semibold : .regular)
+                )
+                Text(viewModel.isRecursiveSearchActive ? item.parentRelativePath : item.kindDescription)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            if item.isDirectory && !item.isAppBundle {
+                Text("↩ Enter Folder")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text(item.formattedSize)
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+    }
+
+    private var footerBar: some View {
+        HStack(spacing: 10) {
+            if viewModel.isSearching {
+                Text("Searching \"\(viewModel.currentFolderName)\"…")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            } else {
+                Text(footerSummaryText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button("Open in Finder Window") {
+                if let item = viewModel.selectedItem, item.isDirectory && !item.isAppBundle {
+                    onOpenInBrowser(item.fullPath)
+                } else {
+                    onOpenInBrowser(viewModel.query.rootPath)
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11))
+
+            Button("Quick Look") {
+                viewModel.quickLookSelected()
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11))
+
+            Text("↩ Enter/Open · ⌫ Up · Esc Close")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private var scopeBadgeText: String {
+        viewModel.isRecursiveSearchActive
+            ? "Searching \(viewModel.currentFolderName)"
+            : "Browsing \(viewModel.currentFolderName)"
+    }
+
+    private var footerSummaryText: String {
+        if viewModel.isRecursiveSearchActive {
+            return String(
+                format: "%d matches in \"%@\" · %.1f ms",
+                viewModel.totalMatchCount,
+                viewModel.currentFolderName,
+                viewModel.lastElapsedMs
+            )
+        }
+        return "\(viewModel.rows.count) items in \"\(viewModel.currentFolderName)\""
+    }
+
+    private func activateSelectedItem() {
         guard let item = viewModel.selectedItem else { return }
         if item.isDirectory && !item.isAppBundle {
-            onOpenInBrowser(item.fullPath)
+            // Stay right inside the small rectangle and drill into the folder!
+            viewModel.navigateTo(path: item.fullPath)
+            refocusSearch()
         } else {
             FileOperations.openItem(item.url)
             onDismiss()
         }
+    }
+
+    private func jumpTo(_ path: String) {
+        viewModel.navigateTo(path: path)
+        refocusSearch()
+    }
+
+    private func refocusSearch() {
+        isFocused = true
     }
 }

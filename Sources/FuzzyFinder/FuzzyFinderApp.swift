@@ -46,7 +46,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     func toggleQuickPanel() {
-        quickPanelController.toggle(rootPath: mainViewModel.query.rootPath)
+        quickPanelController.toggle(initialFallbackRoot: mainViewModel.query.rootPath)
     }
 
     func openMainWindow(at path: String? = nil) {
