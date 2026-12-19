@@ -150,7 +150,9 @@ private struct QuickPanelView: View {
             searchBar
             Divider()
             resultsBody
-                .frame(height: Self.resultRowHeight * Self.visibleResultRows)
+                // Leave the footer's divider as the only line at the bottom of the list.
+                .frame(height: Self.resultRowHeight * Self.visibleResultRows - 2)
+                .clipped()
             Divider()
             footerBar
         }
