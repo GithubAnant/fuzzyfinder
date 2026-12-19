@@ -89,7 +89,7 @@ public final class FDRunner: Sendable {
         }
     }
 
-    public func execute(query: FDQuery, forIndexSeeding: Bool = false) async throws -> FDRunResult {
+    public func executeRaw(query: FDQuery, forIndexSeeding: Bool = false) async throws -> (stdout: Data, elapsedMs: Double, exitCode: Int32, stderr: String) {
         guard let binary = executableURL else {
             throw FDRunnerError.binaryNotFound
         }
@@ -104,13 +104,16 @@ public final class FDRunner: Sendable {
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
         let stderrText = String(data: raw.stderr, encoding: .utf8) ?? ""
 
-        // fd exit code 0 = success; exit code 1 can happen on some partial errors or invalid regex.
         if raw.exitCode != 0 && raw.stdout.isEmpty && !stderrText.isEmpty {
             throw FDRunnerError.executionFailed(exitCode: raw.exitCode, stderr: stderrText)
         }
+        return (raw.stdout, elapsedMs, raw.exitCode, stderrText)
+    }
 
+    public func execute(query: FDQuery, forIndexSeeding: Bool = false) async throws -> FDRunResult {
+        let raw = try await executeRaw(query: query, forIndexSeeding: forIndexSeeding)
         let paths = Self.parseNullDelimitedPaths(raw.stdout)
-        return FDRunResult(paths: paths, elapsedMs: elapsedMs, exitCode: raw.exitCode, stderr: stderrText)
+        return FDRunResult(paths: paths, elapsedMs: raw.elapsedMs, exitCode: raw.exitCode, stderr: raw.stderr)
     }
 
     public static func parseNullDelimitedPaths(_ data: Data) -> [String] {

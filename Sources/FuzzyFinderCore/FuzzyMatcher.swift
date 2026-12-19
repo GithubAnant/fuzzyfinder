@@ -64,6 +64,66 @@ public enum FuzzyMatcher {
         return Array(normalize(text, caseSensitive: false).utf8)
     }
 
+    /// Zero-allocation slice scorer reading directly from a flat arena buffer with on-the-fly ASCII
+    /// lowercasing (falls back to Unicode folding only when non-ASCII bytes >= 0x80 are present).
+    @inline(__always)
+    public static func fastScoreArenaSlice(
+        needle: [UInt8],
+        arena: UnsafePointer<UInt8>,
+        offset: Int,
+        length: Int
+    ) -> Int? {
+        let nCount = needle.count
+        guard nCount > 0 else { return 0 }
+        guard nCount <= length else { return nil }
+
+        let slicePtr = arena + offset
+        for i in 0..<length where slicePtr[i] >= 128 {
+            let text = String(decoding: UnsafeBufferPointer(start: slicePtr, count: length), as: UTF8.self)
+            let folded = fastFoldUTF8(text)
+            return fastScoreUTF8(needle: needle, haystack: folded)
+        }
+
+        return needle.withUnsafeBufferPointer { nBuf in
+            guard let nBase = nBuf.baseAddress else { return nil }
+            var ni = 0
+            var score = 0
+            var prevMatch = -2
+            var targetByte = nBase[0]
+
+            for hi in 0..<length {
+                let raw = slicePtr[hi]
+                let folded = (raw >= 65 && raw <= 90) ? (raw &+ 32) : raw
+                if folded == targetByte {
+                    score += baseMatchScore + arenaByteBonus(at: hi, prevMatch: prevMatch, base: slicePtr)
+                    prevMatch = hi
+                    ni += 1
+                    if ni == nCount {
+                        let exactBonus = (length == nCount) ? exactMatchBonus : 0
+                        return score + exactBonus - (length - nCount)
+                    }
+                    targetByte = nBase[ni]
+                }
+            }
+            return nil
+        }
+    }
+
+    @inline(__always)
+    private static func arenaByteBonus(
+        at index: Int,
+        prevMatch: Int,
+        base: UnsafePointer<UInt8>
+    ) -> Int {
+        var bonus = (index == prevMatch + 1) ? consecutiveBonus : 0
+        if index == 0 {
+            bonus += startOfStringBonus
+        } else if isSeparatorByte(base[index - 1]) {
+            bonus += boundaryBonus
+        }
+        return bonus
+    }
+
     /// Fast-path ASCII/UTF-8 subsequence scorer for scanning 100k+ pre-lowercased entries.
     @inline(__always)
     public static func fastScoreUTF8(needle: [UInt8], haystack: [UInt8]) -> Int? {

@@ -168,4 +168,37 @@ struct FileIndexTests {
         #expect(FSEventsWatcher.isNoisyPath("/Users/akshat/.zsh_sessions/abc.session"))
         #expect(!FSEventsWatcher.isNoisyPath("/Users/akshat/Downloads/Resume.pdf"))
     }
+
+    @Test("CompactIndexArena stays under 80 bytes/entry and FileIndex enforces LRU snapshot cap")
+    func compactArenaMemoryAndLRUEviction() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff_lru_\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        var roots: [URL] = []
+        for idx in 0..<4 {
+            let dir = base.appendingPathComponent("root_\(idx)", isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for f in 0..<250 {
+                fm.createFile(atPath: dir.appendingPathComponent("doc_\(idx)_\(f).txt").path, contents: nil)
+            }
+            roots.append(dir)
+        }
+
+        let index = FileIndex(enableWatcher: false)
+        for dir in roots {
+            let stats = try await index.ensureIndexed(key: IndexKey(rootPath: dir.path))
+            #expect(stats.entryCount == 250)
+            let bytesPerEntry = Double(stats.approximateMemoryBytes) / Double(max(1, stats.entryCount))
+            #expect(bytesPerEntry < 80.0, "Expected < 80 bytes/entry, got \(bytesPerEntry)")
+        }
+
+        let cachedCount = await index.cachedSnapshotCount()
+        #expect(cachedCount <= FileIndex.maxCachedSnapshots, "Expected LRU eviction to cap snapshots at \(FileIndex.maxCachedSnapshots), got \(cachedCount)")
+        #expect(!FileIndex.shouldAllowInMemoryIndex(for: "/"))
+        #expect(!FileIndex.shouldAllowInMemoryIndex(for: "/Volumes/ExternalDrive"))
+        await index.clearCache()
+    }
 }

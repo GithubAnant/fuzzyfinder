@@ -205,6 +205,8 @@ public struct FDQuery: Sendable, Equatable, Hashable {
         appendTraversalFlags(to: &args, forIndexSeeding: forIndexSeeding)
         if !forIndexSeeding {
             appendMatchAndFilterFlags(to: &args)
+        } else if let maxR = maxResults, maxR > 0 {
+            args.append(contentsOf: ["--max-results", "\(maxR)"])
         }
         appendPatternAndRoot(to: &args, forIndexSeeding: forIndexSeeding)
         return args
