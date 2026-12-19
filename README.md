@@ -12,7 +12,7 @@
 
 ## Demo
 
-![FuzzyFinder Demo](docs/demo/fuzzyfinder-demo.gif)
+![FuzzyFinder Demo](docs/demo/fuzzyfinder-demo.webp)
 
 > **Full 1080p 30fps MP4:** [Watch / Download `fuzzyfinder-demo.mp4`](docs/demo/fuzzyfinder-demo.mp4) (also attached to [Release `v0.2.5`](https://github.com/akshat2474/fuzzyfinder/releases/tag/v0.2.5)).
 
