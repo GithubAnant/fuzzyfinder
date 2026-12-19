@@ -7,6 +7,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     let sharedIndex = FileIndex()
     let mainViewModel: SearchViewModel
     let hotKeyManager = GlobalHotKeyManager()
+    var openMainWindowHandler: (() -> Void)?
+
     lazy var quickPanelController = QuickPanelController(fileIndex: sharedIndex) { [weak self] path in
         self?.openMainWindow(at: path)
     }
@@ -19,9 +21,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let settings = AppSettings.shared
+        settings.ensureDefaultLoginItemIfNeeded()
         registerHotKey(settings.hotKeyPreset)
         settings.onHotKeyChanged = { [weak self] preset in
             self?.registerHotKey(preset)
+        }
+
+        if CommandLine.arguments.contains("--login-launch") {
+            hideMainWindowsForBackgroundLogin()
         }
         applyLaunchArguments()
     }
@@ -49,12 +56,22 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: { !($0 is NSPanel) && $0.canBecomeMain }) {
             window.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindowHandler?()
         }
     }
 
     private func registerHotKey(_ preset: HotKeyPreset) {
         hotKeyManager.register(preset: preset) { [weak self] in
             self?.toggleQuickPanel()
+        }
+    }
+
+    private func hideMainWindowsForBackgroundLogin() {
+        DispatchQueue.main.async {
+            for window in NSApp.windows where !(window is NSPanel) {
+                window.orderOut(nil)
+            }
         }
     }
 
@@ -84,9 +101,80 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 }
 
+private struct MenuBarControlsView: View {
+    let coordinator: AppCoordinator
+    @Bindable var settings = AppSettings.shared
+    @Environment(\.openWindow) private var openWindow
+    @State private var isDefaultViewer = NSFileViewerManager.isFuzzyFinderDefault()
+
+    var body: some View {
+        let count = coordinator.mainViewModel.indexedEntryCount
+        let statusLine = count > 0
+            ? "● FuzzyFinder Active · \(count.formatted()) indexed"
+            : "● FuzzyFinder Active · \(coordinator.mainViewModel.fdVersionText)"
+
+        Text(statusLine)
+
+        Divider()
+
+        Button("Quick Search (\(settings.hotKeyPreset.displayLabel))") {
+            coordinator.toggleQuickPanel()
+        }
+
+        Button("Open Finder Window") {
+            coordinator.openMainWindowHandler = { openWindow(id: "main") }
+            coordinator.openMainWindow()
+        }
+        .keyboardShortcut("n")
+
+        Menu("Go to Folder") {
+            Button("Home") { openFolder(NSHomeDirectory()) }
+            Button("Desktop") { openFolder("\(NSHomeDirectory())/Desktop") }
+            Button("Documents") { openFolder("\(NSHomeDirectory())/Documents") }
+            Button("Downloads") { openFolder("\(NSHomeDirectory())/Downloads") }
+            Button("Applications") { openFolder("/Applications") }
+            Button("Macintosh HD") { openFolder("/") }
+        }
+
+        Button("Refresh Search Index") {
+            coordinator.mainViewModel.refreshIndex()
+        }
+
+        Divider()
+
+        Toggle("Open Automatically at Login", isOn: $settings.launchAtLogin)
+
+        Toggle("Default File Viewer (NSFileViewer)", isOn: $isDefaultViewer)
+            .onChange(of: isDefaultViewer) { _, enabled in
+                _ = NSFileViewerManager.setAsDefaultFileViewer(enabled)
+            }
+
+        SettingsLink {
+            Text("Settings…")
+        }
+        .keyboardShortcut(",")
+        .simultaneousGesture(TapGesture().onEnded {
+            NSApp.activate(ignoringOtherApps: true)
+        })
+
+        Divider()
+
+        Button("Quit FuzzyFinder") {
+            NSApp.terminate(nil)
+        }
+        .keyboardShortcut("q")
+    }
+
+    private func openFolder(_ path: String) {
+        coordinator.openMainWindowHandler = { openWindow(id: "main") }
+        coordinator.openMainWindow(at: path)
+    }
+}
+
 @main
 struct FuzzyFinderApp: App {
     @NSApplicationDelegateAdaptor(AppCoordinator.self) private var coordinator
+    private let menuBarIcon = MenuBarIconRenderer.makeMenuBarIcon()
 
     var body: some Scene {
         WindowGroup("FuzzyFinder", id: "main") {
@@ -101,22 +189,10 @@ struct FuzzyFinderApp: App {
             SettingsView()
         }
 
-        MenuBarExtra("FuzzyFinder", systemImage: "magnifyingglass") {
-            Button("Quick Search (\(AppSettings.shared.hotKeyPreset.displayLabel))") {
-                coordinator.toggleQuickPanel()
-            }
-            Button("Open FuzzyFinder Window") {
-                coordinator.openMainWindow()
-            }
-            Divider()
-            Button("Refresh Index") {
-                coordinator.mainViewModel.refreshIndex()
-            }
-            Divider()
-            Button("Quit FuzzyFinder") {
-                NSApp.terminate(nil)
-            }
-            .keyboardShortcut("q")
+        MenuBarExtra {
+            MenuBarControlsView(coordinator: coordinator)
+        } label: {
+            Image(nsImage: menuBarIcon)
         }
     }
 

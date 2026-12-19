@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Bindable var settings = AppSettings.shared
     @State private var isDefaultFileViewer = NSFileViewerManager.isFuzzyFinderDefault()
     @State private var fileViewerMessage: String?
+    @State private var loginStatusText = LoginItemManager.statusDescription
     @State private var fdVersion = "Checking…"
 
     var body: some View {
@@ -19,17 +20,29 @@ struct SettingsView: View {
             aboutTab
                 .tabItem { Label("About", systemImage: "info.circle") }
         }
-        .frame(width: 480, height: 320)
+        .frame(width: 490, height: 355)
         .task {
             fdVersion = await FDRunner().version() ?? "fd not found"
+            loginStatusText = LoginItemManager.statusDescription
         }
     }
 
     private var generalTab: some View {
         Form {
-            Picker("Quick Search Hotkey", selection: $settings.hotKeyPreset) {
-                ForEach(HotKeyPreset.allCases) { preset in
-                    Text(preset.displayLabel).tag(preset)
+            Section("Startup & Shortcut") {
+                Toggle("Open FuzzyFinder automatically at login", isOn: $settings.launchAtLogin)
+                    .onChange(of: settings.launchAtLogin) { _, _ in
+                        loginStatusText = LoginItemManager.statusDescription
+                    }
+
+                Text(loginStatusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Picker("Quick Search Hotkey", selection: $settings.hotKeyPreset) {
+                    ForEach(HotKeyPreset.allCases) { preset in
+                        Text(preset.displayLabel).tag(preset)
+                    }
                 }
             }
 
@@ -88,9 +101,9 @@ struct SettingsView: View {
 
     private var aboutTab: some View {
         VStack(spacing: 10) {
-            Image(systemName: "magnifyingglass.circle.fill")
-                .font(.system(size: 48))
-                .foregroundStyle(Color.accentColor)
+            Image(nsImage: MenuBarIconRenderer.makeMenuBarIcon())
+                .resizable()
+                .frame(width: 56, height: 56)
             Text("FuzzyFinder")
                 .font(.title2.bold())
             Text("Native macOS Finder substitute powered by sharkdp/fd")

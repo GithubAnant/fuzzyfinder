@@ -71,18 +71,39 @@ public final class AppSettings {
         didSet { defaults.set(pinnedPaths, forKey: "pinnedPaths") }
     }
 
+    public var launchAtLogin: Bool {
+        didSet {
+            guard launchAtLogin != oldValue else { return }
+            _ = LoginItemManager.setEnabled(launchAtLogin)
+        }
+    }
+
     public var onHotKeyChanged: ((HotKeyPreset) -> Void)?
 
     private init() {
         let savedPreset = defaults.string(forKey: "hotKeyPreset").flatMap(HotKeyPreset.init(rawValue:))
         let savedView = defaults.string(forKey: "finderViewMode").flatMap(FinderViewMode.init(rawValue:))
-        self.hotKeyPreset = savedPreset ?? .optionSpace
+        self.hotKeyPreset = savedPreset ?? .controlSpace
         self.defaultRootPath = defaults.string(forKey: "defaultRootPath") ?? NSHomeDirectory()
         self.viewMode = savedView ?? .list
         self.defaultIncludeHidden = defaults.bool(forKey: "defaultIncludeHidden")
         self.defaultNoIgnore = defaults.bool(forKey: "defaultNoIgnore")
         self.defaultFullPath = defaults.bool(forKey: "defaultFullPath")
         self.pinnedPaths = defaults.stringArray(forKey: "pinnedPaths") ?? []
+        self.launchAtLogin = LoginItemManager.isEnabled
+    }
+
+    /// Automatically enables Launch at Login the first time the `.app` bundle runs,
+    /// while respecting the user's preference if they later turn it off.
+    public func ensureDefaultLoginItemIfNeeded() {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let key = "hasConfiguredDefaultLoginItem"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        if !LoginItemManager.isEnabled {
+            let ok = LoginItemManager.setEnabled(true)
+            self.launchAtLogin = ok || LoginItemManager.isEnabled
+        }
     }
 
     public func pinFolder(_ path: String) {

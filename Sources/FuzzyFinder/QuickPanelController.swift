@@ -1,5 +1,6 @@
 import AppKit
 import FuzzyFinderCore
+import Observation
 import SwiftUI
 
 private final class FloatingSearchPanel: NSPanel {
@@ -7,12 +8,22 @@ private final class FloatingSearchPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Manages the Spotlight-style floating launcher panel toggled by the global hotkey (default ⌥Space).
+@MainActor
+@Observable
+private final class QuickPanelFocusState {
+    var focusNonce: Int = 0
+}
+
+/// Manages the Spotlight-style floating launcher panel toggled by the global hotkey (default ⌃ Space).
+/// Deliberately does NOT activate the main application so ONLY the small floating rectangle appears
+/// over the user's current Space/app without popping up the main Finder window.
 @MainActor
 public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var panel: FloatingSearchPanel?
     private let viewModel: SearchViewModel
+    private let focusState = QuickPanelFocusState()
     private let onOpenInBrowser: (String) -> Void
+    private var lastShownAt: CFAbsoluteTime = 0
 
     public init(fileIndex: FileIndex, onOpenInBrowser: @escaping (String) -> Void) {
         self.viewModel = SearchViewModel(fileIndex: fileIndex, alwaysRecursive: false)
@@ -29,16 +40,32 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public func show(rootPath: String? = nil, initialQuery: String? = nil) {
+        let settings = AppSettings.shared
+        viewModel.query.includeHidden = settings.defaultIncludeHidden
+        viewModel.query.noIgnore = settings.defaultNoIgnore
+
         if let rootPath {
             viewModel.navigateTo(path: rootPath, pushHistory: false, clearPattern: initialQuery == nil)
         }
         if let initialQuery {
             viewModel.query.pattern = initialQuery
         }
+
         let targetPanel = ensurePanel()
         positionOnActiveScreen(targetPanel)
-        NSApp.activate(ignoringOtherApps: true)
+        lastShownAt = CFAbsoluteTimeGetCurrent()
+
+        // Activate only for key input (without `.activateAllWindows`) so ONLY the floating
+        // search rectangle appears and immediately accepts keystrokes without raising main windows.
+        NSApp.activate()
+        targetPanel.orderFrontRegardless()
         targetPanel.makeKeyAndOrderFront(nil)
+
+        focusState.focusNonce &+= 1
+        DispatchQueue.main.async { [weak self, weak targetPanel] in
+            targetPanel?.makeKey()
+            self?.focusState.focusNonce &+= 1
+        }
         viewModel.scheduleSearch(debounceMs: 0)
     }
 
@@ -47,6 +74,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public func windowDidResignKey(_ notification: Notification) {
+        if CFAbsoluteTimeGetCurrent() - lastShownAt < 0.2 { return }
         hide()
     }
 
@@ -62,8 +90,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         newPanel.titleVisibility = .hidden
         newPanel.titlebarAppearsTransparent = true
         newPanel.isFloatingPanel = true
+        newPanel.hidesOnDeactivate = false
+        newPanel.becomesKeyOnlyIfNeeded = false
         newPanel.level = .floating
-        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         newPanel.isMovableByWindowBackground = true
         newPanel.backgroundColor = .clear
         newPanel.hasShadow = true
@@ -71,6 +101,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
         let contentView = QuickPanelView(
             viewModel: viewModel,
+            focusState: focusState,
             onDismiss: { [weak self] in self?.hide() },
             onOpenInBrowser: { [weak self] path in
                 self?.hide()
@@ -83,8 +114,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     private func positionOnActiveScreen(_ panel: NSPanel) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        guard let frame = screen?.visibleFrame else { return }
+        let mouseLocation = NSEvent.mouseLocation
+        let activeScreen = NSScreen.screens.first { NSMouseInRect(mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let frame = activeScreen?.visibleFrame else { return }
         let x = frame.midX - panel.frame.width / 2
         let y = frame.maxY - panel.frame.height - (frame.height * 0.16)
         panel.setFrameOrigin(NSPoint(x: x, y: y))
@@ -93,6 +127,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
 private struct QuickPanelView: View {
     @Bindable var viewModel: SearchViewModel
+    var focusState: QuickPanelFocusState
     let onDismiss: () -> Void
     let onOpenInBrowser: (String) -> Void
     @FocusState private var isFocused: Bool
@@ -111,7 +146,7 @@ private struct QuickPanelView: View {
                 }
 
                 TextField(
-                    "FuzzyFinder — type to search \(viewModel.currentFolderName) (fd + fuzzy)…",
+                    "FuzzyFinder — search \(viewModel.currentFolderName) (fd + fuzzy)…",
                     text: Binding(
                         get: { viewModel.query.pattern },
                         set: { viewModel.updatePattern($0, debounceMs: 15) }
@@ -269,6 +304,9 @@ private struct QuickPanelView: View {
         )
         .frame(width: 680, height: 440)
         .onAppear {
+            isFocused = true
+        }
+        .onChange(of: focusState.focusNonce) { _, _ in
             isFocused = true
         }
     }
