@@ -134,6 +134,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 }
 
 private struct QuickPanelView: View {
+    private static let resultRowHeight: CGFloat = 45
+    private static let visibleResultRows: CGFloat = 8
+
     @Bindable var viewModel: SearchViewModel
     var focusState: QuickPanelFocusState
     let onDismiss: () -> Void
@@ -147,6 +150,7 @@ private struct QuickPanelView: View {
             searchBar
             Divider()
             resultsBody
+                .frame(height: Self.resultRowHeight * Self.visibleResultRows)
             Divider()
             footerBar
         }
@@ -155,7 +159,8 @@ private struct QuickPanelView: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(Color.primary.opacity(0.16), lineWidth: 1)
         )
-        .frame(width: 700, height: 480)
+        .frame(width: 700)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             isFocused = true
         }
@@ -394,6 +399,7 @@ private struct QuickPanelView: View {
             ScrollViewReader { proxy in
                 List(viewModel.rows.prefix(80), selection: $viewModel.selectedID) { item in
                     quickResultRow(item)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                         .tag(item.id)
                         .draggable(item.url)
                         .onTapGesture(count: 2) {
@@ -405,6 +411,8 @@ private struct QuickPanelView: View {
                         }
                 }
                 .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, Self.resultRowHeight)
+                .contentMargins(.vertical, 0, for: .scrollContent)
                 .onChange(of: viewModel.selectedID) { _, newValue in
                     if let newValue { proxy.scrollTo(newValue) }
                 }
@@ -450,7 +458,7 @@ private struct QuickPanelView: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.vertical, 3)
+        .frame(height: Self.resultRowHeight)
         .contentShape(Rectangle())
     }
 
